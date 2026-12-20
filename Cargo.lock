@@ -870,6 +870,7 @@ dependencies = [
  "anyhow",
  "clap",
  "kelp-core",
+ "serde",
  "serde_yaml",
  "tokio",
 ]
