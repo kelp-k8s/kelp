@@ -1,6 +1,16 @@
 [package]
 name = "kelp-cli"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
+
+[[bin]]
+name = "kelp"
+path = "src/main.rs"
 
 [dependencies]
+kelp-core = { path = "../kelp-core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+serde_yaml = "0.9"
+

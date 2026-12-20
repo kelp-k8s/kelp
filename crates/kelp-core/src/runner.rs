@@ -1,0 +1,169 @@
+use crate::config::{Defaults, ReleaseEntry, ReleaseOverride};
+use anyhow::{Context, Result};
+use serde::Serialize;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::process::Command;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskResult {
+    pub namespace: String,
+    pub release: String,
+    pub success: bool,
+    pub duration_ms: u128,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExecutionReport {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub results: Vec<TaskResult>,
+}
+
+pub async fn upgrade_bulk(
+    release: &ReleaseEntry,
+    namespaces: &[String],
+    defaults: &Defaults,
+    override_cfg: Option<&ReleaseOverride>,
+    dry_run: bool,
+) -> Result<ExecutionReport> {
+    let concurrency = defaults.concurrency.max(1);
+    let semaphore = Arc::new(Semaphore::new(concurrency));
+    let mut set = JoinSet::new();
+
+    for ns in namespaces {
+        let permit = semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .context("Semaphore izni alınamadı")?;
+
+        let ns = ns.clone();
+        let release = release.clone();
+        let defaults = defaults.clone();
+        let override_cfg = override_cfg.cloned();
+
+        set.spawn(async move {
+            let _permit = permit;
+            run_single_helm_upgrade(&release, &ns, &defaults, override_cfg.as_ref(), dry_run).await
+        });
+    }
+
+    let mut results = Vec::with_capacity(namespaces.len());
+    while let Some(res) = set.join_next().await {
+        match res {
+            Ok(task_result) => results.push(task_result),
+            Err(join_err) => results.push(TaskResult {
+                namespace: "unknown".to_string(),
+                release: release.name.clone(),
+                success: false,
+                duration_ms: 0,
+                output: String::new(),
+                error: Some(format!("Görev panik/iptal hatası: {}", join_err)),
+            }),
+        }
+    }
+
+    results.sort_by(|a, b| a.namespace.cmp(&b.namespace));
+
+    let succeeded = results.iter().filter(|r| r.success).count();
+    let failed = results.len() - succeeded;
+
+    Ok(ExecutionReport {
+        total: results.len(),
+        succeeded,
+        failed,
+        results,
+    })
+}
+
+async fn run_single_helm_upgrade(
+    release: &ReleaseEntry,
+    namespace: &str,
+    defaults: &Defaults,
+    override_cfg: Option<&ReleaseOverride>,
+    dry_run: bool,
+) -> TaskResult {
+    let start = Instant::now();
+    let mut cmd = Command::new("helm");
+
+    cmd.args([
+        "upgrade",
+        "--install",
+        &release.name,
+        &release.chart,
+        "--namespace",
+        namespace,
+        "--create-namespace",
+        "--timeout",
+        &defaults.timeout,
+    ]);
+
+    if let Some(ctx) = &defaults.context {
+        cmd.args(["--kube-context", ctx]);
+    }
+    if defaults.atomic {
+        cmd.arg("--atomic");
+    }
+    if dry_run {
+        cmd.arg("--dry-run");
+    }
+
+    let version = override_cfg
+        .and_then(|o| o.version.as_deref())
+        .or(release.version.as_deref());
+    if let Some(v) = version {
+        cmd.args(["--version", v]);
+    }
+
+    if let Some(val_file) = &release.values {
+        cmd.args(["-f", val_file]);
+    }
+    if let Some(ovr_val_file) = override_cfg.and_then(|o| o.values.as_deref()) {
+        cmd.args(["-f", ovr_val_file]);
+    }
+
+    if let Some(ovr) = override_cfg {
+        for (k, v) in &ovr.set {
+            cmd.args(["--set", &format!("{}={}", k, v)]);
+        }
+    }
+
+    match cmd.output().await {
+        Ok(out) => {
+            let duration_ms = start.elapsed().as_millis();
+            if out.status.success() {
+                TaskResult {
+                    namespace: namespace.to_string(),
+                    release: release.name.clone(),
+                    success: true,
+                    duration_ms,
+                    output: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                    error: None,
+                }
+            } else {
+                TaskResult {
+                    namespace: namespace.to_string(),
+                    release: release.name.clone(),
+                    success: false,
+                    duration_ms,
+                    output: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                    error: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+                }
+            }
+        }
+        Err(e) => TaskResult {
+            namespace: namespace.to_string(),
+            release: release.name.clone(),
+            success: false,
+            duration_ms: start.elapsed().as_millis(),
+            output: String::new(),
+            error: Some(format!("helm çalıştırılamadı: {}", e)),
+        },
+    }
+}
