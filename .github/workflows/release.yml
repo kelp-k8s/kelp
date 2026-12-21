@@ -67,3 +67,100 @@ jobs:
           files: |
             ${{ matrix.asset }}.tar.gz
             ${{ matrix.asset }}.tar.gz.sha256
+
+  update-homebrew:
+    name: Update Homebrew Tap
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Check tap token
+        id: check_token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$TAP_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::HOMEBREW_TAP_TOKEN secret is not set; skipping automatic homebrew-tap update."
+          fi
+
+      - name: Download release checksums
+        if: steps.check_token.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p checksums
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" -p "*.sha256" -D checksums
+
+      - name: Checkout homebrew-tap
+        if: steps.check_token.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: kelp-k8s/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update Formula/kelp.rb
+        if: steps.check_token.outputs.enabled == 'true'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA_DARWIN_ARM64="$(awk '{print $1}' checksums/kelp-darwin-arm64.tar.gz.sha256)"
+          SHA_DARWIN_AMD64="$(awk '{print $1}' checksums/kelp-darwin-amd64.tar.gz.sha256)"
+          SHA_LINUX_ARM64="$(awk '{print $1}' checksums/kelp-linux-arm64.tar.gz.sha256)"
+          SHA_LINUX_AMD64="$(awk '{print $1}' checksums/kelp-linux-amd64.tar.gz.sha256)"
+
+          cat <<EOF > homebrew-tap/Formula/kelp.rb
+          class Kelp < Formula
+            desc "Many namespaces. One command. Bulk Kubernetes namespace management built on Helm"
+            homepage "https://github.com/kelp-k8s/kelp"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/kelp-k8s/kelp/releases/download/v#{version}/kelp-darwin-arm64.tar.gz"
+                sha256 "${SHA_DARWIN_ARM64}"
+              else
+                url "https://github.com/kelp-k8s/kelp/releases/download/v#{version}/kelp-darwin-amd64.tar.gz"
+                sha256 "${SHA_DARWIN_AMD64}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "https://github.com/kelp-k8s/kelp/releases/download/v#{version}/kelp-linux-arm64.tar.gz"
+                sha256 "${SHA_LINUX_ARM64}"
+              else
+                url "https://github.com/kelp-k8s/kelp/releases/download/v#{version}/kelp-linux-amd64.tar.gz"
+                sha256 "${SHA_LINUX_AMD64}"
+              end
+            end
+
+            depends_on "helm"
+
+            def install
+              bin.install "kelp"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/kelp --version")
+            end
+          end
+          EOF
+
+      - name: Commit and push formula update
+        if: steps.check_token.outputs.enabled == 'true'
+        working-directory: homebrew-tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/kelp.rb
+          if git diff --cached --quiet; then
+            echo "Formula is already up to date."
+          else
+            git commit -m "chore: bump kelp formula to ${GITHUB_REF_NAME}"
+            git push
+          fi
