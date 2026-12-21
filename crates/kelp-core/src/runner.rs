@@ -167,3 +167,119 @@ async fn run_single_helm_upgrade(
         },
     }
 }
+
+pub async fn rollback_bulk(
+    release: &ReleaseEntry,
+    namespaces: &[String],
+    defaults: &Defaults,
+    revision: Option<u32>,
+    dry_run: bool,
+) -> Result<ExecutionReport> {
+    let concurrency = defaults.concurrency.max(1);
+    let semaphore = Arc::new(Semaphore::new(concurrency));
+    let mut set = JoinSet::new();
+
+    for ns in namespaces {
+        let permit = semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .context("Semaphore izni alınamadı")?;
+
+        let ns = ns.clone();
+        let release = release.clone();
+        let defaults = defaults.clone();
+
+        set.spawn(async move {
+            let _permit = permit;
+            run_single_helm_rollback(&release, &ns, &defaults, revision, dry_run).await
+        });
+    }
+
+    let mut results = Vec::with_capacity(namespaces.len());
+    while let Some(res) = set.join_next().await {
+        match res {
+            Ok(task_result) => results.push(task_result),
+            Err(join_err) => results.push(TaskResult {
+                namespace: "unknown".to_string(),
+                release: release.name.clone(),
+                success: false,
+                duration_ms: 0,
+                output: String::new(),
+                error: Some(format!("Görev panik/iptal hatası: {}", join_err)),
+            }),
+        }
+    }
+
+    results.sort_by(|a, b| a.namespace.cmp(&b.namespace));
+
+    let succeeded = results.iter().filter(|r| r.success).count();
+    let failed = results.len() - succeeded;
+
+    Ok(ExecutionReport {
+        total: results.len(),
+        succeeded,
+        failed,
+        results,
+    })
+}
+
+async fn run_single_helm_rollback(
+    release: &ReleaseEntry,
+    namespace: &str,
+    defaults: &Defaults,
+    revision: Option<u32>,
+    dry_run: bool,
+) -> TaskResult {
+    let start = Instant::now();
+    let mut cmd = Command::new("helm");
+
+    cmd.args(["rollback", &release.name]);
+    if let Some(rev) = revision {
+        cmd.arg(rev.to_string());
+    }
+    cmd.args(["--namespace", namespace, "--timeout", &defaults.timeout]);
+
+    if let Some(ctx) = &defaults.context {
+        cmd.args(["--kube-context", ctx]);
+    }
+    if defaults.atomic {
+        cmd.arg("--wait");
+    }
+    if dry_run {
+        cmd.arg("--dry-run");
+    }
+
+    match cmd.output().await {
+        Ok(out) => {
+            let duration_ms = start.elapsed().as_millis();
+            if out.status.success() {
+                TaskResult {
+                    namespace: namespace.to_string(),
+                    release: release.name.clone(),
+                    success: true,
+                    duration_ms,
+                    output: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                    error: None,
+                }
+            } else {
+                TaskResult {
+                    namespace: namespace.to_string(),
+                    release: release.name.clone(),
+                    success: false,
+                    duration_ms,
+                    output: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                    error: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+                }
+            }
+        }
+        Err(e) => TaskResult {
+            namespace: namespace.to_string(),
+            release: release.name.clone(),
+            success: false,
+            duration_ms: start.elapsed().as_millis(),
+            output: String::new(),
+            error: Some(format!("helm çalıştırılamadı: {}", e)),
+        },
+    }
+}

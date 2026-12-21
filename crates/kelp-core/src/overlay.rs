@@ -51,16 +51,16 @@ pub fn apply_transformers(
         Value::String(target_namespace.to_string()),
     );
 
-    if let Some(Value::String(name)) = metadata.get_mut(&Value::String("name".to_string())) {
-        if let Some(prefix) = &tx.name_prefix {
-            if !name.starts_with(prefix) {
-                *name = format!("{}{}", prefix, name);
-            }
+    if let Some(Value::String(name)) = metadata.get_mut(Value::String("name".to_string())) {
+        if let Some(prefix) = &tx.name_prefix
+            && !name.starts_with(prefix)
+        {
+            *name = format!("{}{}", prefix, name);
         }
-        if let Some(suffix) = &tx.name_suffix {
-            if !name.ends_with(suffix) {
-                *name = format!("{}{}", name, suffix);
-            }
+        if let Some(suffix) = &tx.name_suffix
+            && !name.ends_with(suffix)
+        {
+            *name = format!("{}{}", name, suffix);
         }
     }
 

@@ -26,9 +26,15 @@ pub struct Defaults {
     pub context: Option<String>,
 }
 
-fn default_concurrency() -> usize { 5 }
-fn default_timeout() -> String { "5m".to_string() }
-fn default_atomic() -> bool { true }
+fn default_concurrency() -> usize {
+    5
+}
+fn default_timeout() -> String {
+    "5m".to_string()
+}
+fn default_atomic() -> bool {
+    true
+}
 
 impl Default for Defaults {
     fn default() -> Self {

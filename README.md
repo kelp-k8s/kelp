@@ -6,9 +6,10 @@ Kelp is a fast, lightweight CLI written in Rust for managing Helm releases and K
 
 ## Features
 
-- **Parallel Helm Upgrades** — Roll out Helm releases across dozens of namespaces concurrently with configurable concurrency, atomic rollbacks, timeouts, and per-zone overrides.
+- **Parallel Helm Upgrades & Rollbacks** — Roll out or roll back Helm releases across dozens of namespaces concurrently with configurable concurrency, atomic rollbacks, timeouts, and per-zone overrides.
+- **Live Manifest Diffs** — Preview unified diffs between live cluster manifests and newly rendered Helm charts across all targeted namespaces before upgrading (`kelp diff`).
 - **Automatic Cluster Discovery** — Scan an existing cluster's namespaces and Helm releases to bootstrap a ready-to-edit `kelp.yaml` automatically (`kelp init`).
-- **Habitat-Based Targeting** — Organize namespaces into logical zones (`prod`, `staging`, `tenants`, etc.) with explicit `names` and `exclude` lists, then target one or all zones on demand.
+- **Habitat-Based Targeting** — Organize namespaces into logical zones (`prod`, `staging`, `tenants`, etc.) using explicit `names`, dynamic Kubernetes `labels` selectors, and `exclude` lists.
 - **Tabular Status Overview** — Inspect Helm release health, charts, revisions, and app versions filtered by your configured habitats in a clean table (`kelp status`).
 - **Kustomize-Style Overlay & Patch Support** — Render multi-namespace YAML manifests using recursive `deep_merge` patches, resource matchers, common labels, and name prefix/suffix transformers (`kelp build`).
 
@@ -84,10 +85,8 @@ habitat:
       - tenant-a-stg
       - tenant-b-stg
   prod:
-    names:
-      - tenant-a
-      - tenant-b
-      - tenant-canary
+    labels:
+      tier: production
     exclude:
       - tenant-canary
 
@@ -164,6 +163,30 @@ kelp upgrade [-t, --target <ZONE>]
 ```
 
 - `-t, --target <ZONE>` — Upgrade releases only for a specific habitat zone (applying matching `overrides`).
+
+#### `kelp diff`
+
+Compare currently deployed Helm manifests (`helm get manifest`) against freshly rendered templates (`helm template`) in parallel across targeted namespaces.
+
+```bash
+kelp diff [-t, --target <ZONE>] [-r, --release <RELEASE>] [--context-lines <N>]
+```
+
+- `-t, --target <ZONE>` — Diff releases only for a specific habitat zone.
+- `-r, --release <RELEASE>` — Limit diff to a specific release name.
+- `--context-lines <N>` — Number of unchanged context lines around each diff hunk (default: `3`).
+
+#### `kelp rollback`
+
+Roll back Helm releases in parallel across targeted habitat zones to a previous revision.
+
+```bash
+kelp rollback [-t, --target <ZONE>] [-r, --release <RELEASE>] [--revision <REV>]
+```
+
+- `-t, --target <ZONE>` — Roll back releases only for a specific habitat zone.
+- `-r, --release <RELEASE>` — Limit rollback to a specific release name.
+- `--revision <REV>` — Target Helm revision number (omitting it rolls back to the previous revision).
 
 #### `kelp build`
 

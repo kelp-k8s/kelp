@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use kelp_core::config::{KelpConfig, ReleaseEntry, ReleaseOverride};
-use kelp_core::overlay::{apply_transformers, deep_merge, Transformers};
+use kelp_core::config::{Defaults, KelpConfig, ReleaseEntry, ReleaseOverride};
+use kelp_core::habitat::{resolve_zone_namespace_pairs, resolve_zones};
+use kelp_core::overlay::{Transformers, apply_transformers, deep_merge};
 use kelp_core::status::ReleaseStatus;
 use serde::Deserialize;
 use serde_yaml::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -41,13 +42,39 @@ enum Commands {
     },
     /// Hedef habitat bölgelerindeki Helm release'leri toplu güncelle
     Upgrade {
+        /// Belirli bir habitat bölgesini filtrele
         #[arg(short, long)]
         target: Option<String>,
     },
     /// Habitat bölgelerindeki Helm release durumlarını tablo olarak listele
     Status {
+        /// Belirli bir habitat bölgesini filtrele
         #[arg(short, long)]
         target: Option<String>,
+    },
+    /// Mevcut canlı Helm manifestleri ile yeni sürüm arasındaki farkı göster
+    Diff {
+        /// Belirli bir habitat bölgesini filtrele
+        #[arg(short, long)]
+        target: Option<String>,
+        /// Belirli bir release adını filtrele
+        #[arg(short, long)]
+        release: Option<String>,
+        /// Değişen satırların etrafında gösterilecek bağlam satırı sayısı
+        #[arg(long, default_value_t = 3)]
+        context_lines: usize,
+    },
+    /// Hedef habitat bölgelerindeki Helm release'leri önceki bir revizyona geri al
+    Rollback {
+        /// Belirli bir habitat bölgesini filtrele
+        #[arg(short, long)]
+        target: Option<String>,
+        /// Belirli bir release adını filtrele
+        #[arg(short, long)]
+        release: Option<String>,
+        /// Hedef Helm revizyon numarası (belirtilmezse bir önceki revizyon)
+        #[arg(long)]
+        revision: Option<u32>,
     },
     /// Overlay (deep_merge + transformers) uygulayarak hedef namespace'ler için YAML üret
     Build {
@@ -82,6 +109,14 @@ fn load_config(path: &Path) -> Result<KelpConfig> {
     let cfg: KelpConfig = serde_yaml::from_str(&content)
         .with_context(|| format!("'{}' geçerli bir KelpConfig YAML değil", path.display()))?;
     Ok(cfg)
+}
+
+fn effective_defaults(cfg: &KelpConfig, cli_context: Option<&str>) -> Defaults {
+    let mut defaults = cfg.defaults.clone();
+    if let Some(ctx) = cli_context {
+        defaults.context = Some(ctx.to_string());
+    }
+    defaults
 }
 
 fn print_status_table(statuses: &[ReleaseStatus]) {
@@ -200,38 +235,6 @@ fn load_manifest_documents(path: &Path) -> Result<Vec<Value>> {
     }
 }
 
-fn resolve_zone_namespaces(
-    cfg: &KelpConfig,
-    zone_names: &[String],
-    target_filter: Option<&str>,
-) -> Vec<(String, String)> {
-    let mut result = Vec::new();
-    for zone_name in zone_names {
-        if let Some(filter) = target_filter {
-            if filter != zone_name {
-                continue;
-            }
-        }
-        if let Some(zone) = cfg.habitat.get(zone_name) {
-            let excluded: BTreeSet<&str> = zone
-                .exclude
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .map(String::as_str)
-                .collect();
-            if let Some(names) = &zone.names {
-                for ns in names {
-                    if !excluded.contains(ns.as_str()) {
-                        result.push((zone_name.clone(), ns.clone()));
-                    }
-                }
-            }
-        }
-    }
-    result
-}
-
 fn lookup_str<'a>(doc: &'a Value, path: &str) -> Option<&'a str> {
     let mut current = doc;
     for segment in path.split('.') {
@@ -273,20 +276,24 @@ fn build_patch_from_set(set_map: &BTreeMap<String, Value>) -> Value {
     root
 }
 
+struct OverlayOptions<'a> {
+    extra_patch: Option<&'a Value>,
+    name_prefix: Option<&'a str>,
+    name_suffix: Option<&'a str>,
+}
+
 fn apply_overlays_for_namespace(
     docs: &[Value],
     zone_name: &str,
     namespace: &str,
     cfg: &KelpConfig,
-    extra_patch: Option<&Value>,
-    name_prefix: Option<&str>,
-    name_suffix: Option<&str>,
+    opts: &OverlayOptions<'_>,
     rendered: &mut Vec<String>,
 ) -> Result<()> {
     for base_doc in docs {
         let mut doc = base_doc.clone();
 
-        if let Some(patch_val) = extra_patch {
+        if let Some(patch_val) = opts.extra_patch {
             deep_merge(&mut doc, patch_val.clone());
         }
 
@@ -295,10 +302,10 @@ fn apply_overlays_for_namespace(
             if !patch_entry.target.iter().any(|t| t == zone_name) {
                 continue;
             }
-            if let Some(matcher) = &patch_entry.matcher {
-                if !matches_doc(&doc, matcher) {
-                    continue;
-                }
+            if let Some(matcher) = &patch_entry.matcher
+                && !matches_doc(&doc, matcher)
+            {
+                continue;
             }
             if let Some(set_map) = &patch_entry.set {
                 let patch_val = build_patch_from_set(set_map);
@@ -312,8 +319,8 @@ fn apply_overlays_for_namespace(
         }
 
         let tx = Transformers {
-            name_prefix: name_prefix.map(str::to_string),
-            name_suffix: name_suffix.map(str::to_string),
+            name_prefix: opts.name_prefix.map(str::to_string),
+            name_suffix: opts.name_suffix.map(str::to_string),
             common_labels: if merged_labels.is_empty() {
                 None
             } else {
@@ -365,7 +372,7 @@ async fn render_helm_template(
     }
     if let Some(ovr) = override_cfg {
         for (k, v) in &ovr.set {
-            cmd.args(["--set", &format!("{}={}", k, v)]);
+            cmd.args(["--set", &format!("{k}={v}")]);
         }
     }
 
@@ -417,52 +424,49 @@ async fn main() -> Result<()> {
         }
         Commands::Upgrade { target } => {
             let cfg = load_config(&cli.config)?;
+            let defaults = effective_defaults(&cfg, cli.context.as_deref());
 
             for release in &cfg.releases {
-                let mut namespaces = Vec::new();
-                for zone_name in &release.target {
-                    if let Some(ref filter) = target {
-                        if filter != zone_name {
-                            continue;
-                        }
-                    }
-                    if let Some(zone) = cfg.habitat.get(zone_name) {
-                        if let Some(names) = &zone.names {
-                            namespaces.extend(names.iter().cloned());
-                        }
-                    }
-                }
-
-                if namespaces.is_empty() {
-                    continue;
-                }
-
-                let ovr = target.as_deref().and_then(|t| release.overrides.get(t));
-                let report = kelp_core::runner::upgrade_bulk(
-                    release,
-                    &namespaces,
-                    &cfg.defaults,
-                    ovr,
-                    cli.dry_run,
+                let resolved = resolve_zones(
+                    &cfg,
+                    Some(&release.target),
+                    target.as_deref(),
+                    cli.context.as_deref(),
                 )
                 .await?;
 
-                for r in &report.results {
-                    if r.success {
-                        println!("✓ {:<20} ({} ms)", r.namespace, r.duration_ms);
-                    } else {
-                        println!(
-                            "✗ {:<20} ({} ms) - {}",
-                            r.namespace,
-                            r.duration_ms,
-                            r.error.as_deref().unwrap_or("bilinmeyen hata")
-                        );
+                for (zone_name, namespaces) in resolved {
+                    if namespaces.is_empty() {
+                        continue;
                     }
+
+                    let ovr = release.overrides.get(&zone_name);
+                    let report = kelp_core::runner::upgrade_bulk(
+                        release,
+                        &namespaces,
+                        &defaults,
+                        ovr,
+                        cli.dry_run,
+                    )
+                    .await?;
+
+                    for r in &report.results {
+                        if r.success {
+                            println!("✓ {:<20} ({} ms)", r.namespace, r.duration_ms);
+                        } else {
+                            println!(
+                                "✗ {:<20} ({} ms) - {}",
+                                r.namespace,
+                                r.duration_ms,
+                                r.error.as_deref().unwrap_or("bilinmeyen hata")
+                            );
+                        }
+                    }
+                    println!(
+                        "Özet ({} / {}): {} başarılı, {} başarısız (toplam {}).",
+                        release.name, zone_name, report.succeeded, report.failed, report.total
+                    );
                 }
-                println!(
-                    "Özet ({}): {} başarılı, {} başarısız (toplam {}).",
-                    release.name, report.succeeded, report.failed, report.total
-                );
             }
         }
         Commands::Status { target } => {
@@ -471,6 +475,130 @@ async fn main() -> Result<()> {
                 kelp_core::status::get_status(&cfg, target.as_deref(), cli.context.as_deref())
                     .await?;
             print_status_table(&statuses);
+        }
+        Commands::Diff {
+            target,
+            release: release_filter,
+            context_lines,
+        } => {
+            let cfg = load_config(&cli.config)?;
+            let defaults = effective_defaults(&cfg, cli.context.as_deref());
+            let mut any_diff = false;
+
+            for release in &cfg.releases {
+                if let Some(ref filter) = release_filter
+                    && filter != &release.name
+                {
+                    continue;
+                }
+
+                let resolved = resolve_zones(
+                    &cfg,
+                    Some(&release.target),
+                    target.as_deref(),
+                    cli.context.as_deref(),
+                )
+                .await?;
+
+                for (zone_name, namespaces) in resolved {
+                    if namespaces.is_empty() {
+                        continue;
+                    }
+
+                    let ovr = release.overrides.get(&zone_name);
+                    let results = kelp_core::diff::diff_bulk(
+                        release,
+                        &zone_name,
+                        &namespaces,
+                        &defaults,
+                        ovr,
+                        context_lines,
+                    )
+                    .await?;
+
+                    for item in results {
+                        if let Some(err) = item.error {
+                            println!(
+                                "✗ {} / {} ({}) - {}",
+                                item.zone, item.namespace, item.release, err
+                            );
+                        } else if let Some(diff_text) = item.diff {
+                            any_diff = true;
+                            let tag = if item.is_new { "YENİ" } else { "DEĞİŞTİ" };
+                            println!(
+                                "==> [{}] {} / {} ({})",
+                                tag, item.zone, item.namespace, item.release
+                            );
+                            print!("{diff_text}");
+                        } else {
+                            println!(
+                                "= {} / {} ({}): değişiklik yok",
+                                item.zone, item.namespace, item.release
+                            );
+                        }
+                    }
+                }
+            }
+
+            if !any_diff {
+                println!("Tüm hedef release'ler güncel.");
+            }
+        }
+        Commands::Rollback {
+            target,
+            release: release_filter,
+            revision,
+        } => {
+            let cfg = load_config(&cli.config)?;
+            let defaults = effective_defaults(&cfg, cli.context.as_deref());
+
+            for release in &cfg.releases {
+                if let Some(ref filter) = release_filter
+                    && filter != &release.name
+                {
+                    continue;
+                }
+
+                let resolved = resolve_zones(
+                    &cfg,
+                    Some(&release.target),
+                    target.as_deref(),
+                    cli.context.as_deref(),
+                )
+                .await?;
+
+                for (zone_name, namespaces) in resolved {
+                    if namespaces.is_empty() {
+                        continue;
+                    }
+
+                    let report = kelp_core::runner::rollback_bulk(
+                        release,
+                        &namespaces,
+                        &defaults,
+                        revision,
+                        cli.dry_run,
+                    )
+                    .await?;
+
+                    for r in &report.results {
+                        if r.success {
+                            println!("↩ {:<20} ({} ms)", r.namespace, r.duration_ms);
+                        } else {
+                            println!(
+                                "✗ {:<20} ({} ms) - {}",
+                                r.namespace,
+                                r.duration_ms,
+                                r.error.as_deref().unwrap_or("bilinmeyen hata")
+                            );
+                        }
+                    }
+                    println!(
+                        "Rollback Özeti ({} / {}): {} başarılı, {} başarısız (toplam {}).",
+                        release.name, zone_name, report.succeeded, report.failed, report.total
+                    );
+                }
+            }
         }
         Commands::Build {
             base,
@@ -481,12 +609,6 @@ async fn main() -> Result<()> {
             output,
         } => {
             let cfg = load_config(&cli.config)?;
-
-            if let Some(ref filter) = target {
-                if !cfg.habitat.contains_key(filter) {
-                    anyhow::bail!("Habitat bölgesi bulunamadı: '{}'", filter);
-                }
-            }
 
             let extra_patch: Option<Value> = match patch {
                 Some(ref patch_path) => {
@@ -501,12 +623,23 @@ async fn main() -> Result<()> {
                 None => None,
             };
 
+            let overlay_opts = OverlayOptions {
+                extra_patch: extra_patch.as_ref(),
+                name_prefix: name_prefix.as_deref(),
+                name_suffix: name_suffix.as_deref(),
+            };
+
             let mut rendered_docs = Vec::new();
 
             if let Some(ref base_path) = base {
                 let base_docs = load_manifest_documents(base_path)?;
-                let all_zones: Vec<String> = cfg.habitat.keys().cloned().collect();
-                let targets = resolve_zone_namespaces(&cfg, &all_zones, target.as_deref());
+                let targets = resolve_zone_namespace_pairs(
+                    &cfg,
+                    None,
+                    target.as_deref(),
+                    cli.context.as_deref(),
+                )
+                .await?;
 
                 for (zone_name, ns) in targets {
                     apply_overlays_for_namespace(
@@ -514,9 +647,7 @@ async fn main() -> Result<()> {
                         &zone_name,
                         &ns,
                         &cfg,
-                        extra_patch.as_ref(),
-                        name_prefix.as_deref(),
-                        name_suffix.as_deref(),
+                        &overlay_opts,
                         &mut rendered_docs,
                     )?;
                 }
@@ -531,19 +662,22 @@ async fn main() -> Result<()> {
                 let effective_ctx = cli.context.as_deref().or(cfg.defaults.context.as_deref());
 
                 for release in &cfg.releases {
-                    let targets = resolve_zone_namespaces(&cfg, &release.target, target.as_deref());
+                    let targets = resolve_zone_namespace_pairs(
+                        &cfg,
+                        Some(&release.target),
+                        target.as_deref(),
+                        cli.context.as_deref(),
+                    )
+                    .await?;
                     for (zone_name, ns) in targets {
                         let ovr = release.overrides.get(&zone_name);
-                        let docs =
-                            render_helm_template(release, &ns, effective_ctx, ovr).await?;
+                        let docs = render_helm_template(release, &ns, effective_ctx, ovr).await?;
                         apply_overlays_for_namespace(
                             &docs,
                             &zone_name,
                             &ns,
                             &cfg,
-                            extra_patch.as_ref(),
-                            name_prefix.as_deref(),
-                            name_suffix.as_deref(),
+                            &overlay_opts,
                             &mut rendered_docs,
                         )?;
                     }
@@ -566,7 +700,7 @@ async fn main() -> Result<()> {
                     out_path.display()
                 );
             } else {
-                print!("{}", final_yaml);
+                print!("{final_yaml}");
             }
         }
     }

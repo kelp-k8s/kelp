@@ -1,7 +1,8 @@
 use crate::config::KelpConfig;
+use crate::habitat::resolve_zones;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use tokio::process::Command;
 
 #[derive(Debug, Deserialize)]
@@ -32,45 +33,14 @@ pub struct ReleaseStatus {
     pub updated: String,
 }
 
-fn collect_namespace_zones(
-    config: &KelpConfig,
-    target_zone: Option<&str>,
-) -> Result<BTreeMap<String, Vec<String>>> {
-    if let Some(filter) = target_zone {
-        if !config.habitat.contains_key(filter) {
-            anyhow::bail!("Habitat bölgesi bulunamadı: '{}'", filter);
-        }
-    }
-
+fn invert_zone_map(zone_map: BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
     let mut ns_to_zones: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (zone_name, zone) in &config.habitat {
-        if let Some(filter) = target_zone {
-            if filter != zone_name {
-                continue;
-            }
-        }
-
-        let excluded: BTreeSet<&str> = zone
-            .exclude
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .map(String::as_str)
-            .collect();
-
-        if let Some(names) = &zone.names {
-            for ns in names {
-                if !excluded.contains(ns.as_str()) {
-                    ns_to_zones
-                        .entry(ns.clone())
-                        .or_default()
-                        .push(zone_name.clone());
-                }
-            }
+    for (zone_name, namespaces) in zone_map {
+        for ns in namespaces {
+            ns_to_zones.entry(ns).or_default().push(zone_name.clone());
         }
     }
-
-    Ok(ns_to_zones)
+    ns_to_zones
 }
 
 fn filter_entries(
@@ -110,7 +80,8 @@ pub async fn get_status(
     target_zone: Option<&str>,
     context: Option<&str>,
 ) -> Result<Vec<ReleaseStatus>> {
-    let ns_to_zones = collect_namespace_zones(config, target_zone)?;
+    let resolved = resolve_zones(config, None, target_zone, context).await?;
+    let ns_to_zones = invert_zone_map(resolved);
     if ns_to_zones.is_empty() {
         return Ok(Vec::new());
     }
@@ -149,8 +120,8 @@ mod tests {
     use super::*;
     use crate::config::{Defaults, HabitatZone};
 
-    #[test]
-    fn filters_helm_releases_by_habitat_and_exclude() {
+    #[tokio::test]
+    async fn filters_helm_releases_by_habitat_and_exclude() {
         let mut habitat = BTreeMap::new();
         habitat.insert(
             "prod".to_string(),
@@ -207,7 +178,8 @@ mod tests {
             },
         ];
 
-        let ns_to_zones = collect_namespace_zones(&cfg, None).unwrap();
+        let resolved = resolve_zones(&cfg, None, None, None).await.unwrap();
+        let ns_to_zones = invert_zone_map(resolved);
         let res = filter_entries(entries, &ns_to_zones);
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].zone, "prod");

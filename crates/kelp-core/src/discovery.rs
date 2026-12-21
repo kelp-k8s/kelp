@@ -1,10 +1,8 @@
 use crate::config::{Defaults, HabitatZone, KelpConfig, ReleaseEntry};
+use crate::habitat::build_kube_client;
 use anyhow::{Context, Result};
 use k8s_openapi::api::core::v1::Namespace;
-use kube::{
-    api::{Api, ListParams},
-    Client,
-};
+use kube::api::{Api, ListParams};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::process::Command;
@@ -44,29 +42,24 @@ async fn fetch_helm_releases(context: Option<&str>) -> Result<Vec<HelmListItem>>
         anyhow::bail!("Helm listeleme hatası: {}", stderr.trim());
     }
 
-    let releases: Vec<HelmListItem> = serde_json::from_slice(&output.stdout)
-        .context("Helm JSON çıktısı ayrıştırılamadı")?;
+    let releases: Vec<HelmListItem> =
+        serde_json::from_slice(&output.stdout).context("Helm JSON çıktısı ayrıştırılamadı")?;
 
     Ok(releases)
 }
 
-pub async fn discover_cluster(
-    context: Option<String>,
-    include_system: bool,
-) -> Result<KelpConfig> {
-    let client = Client::try_default()
-        .await
-        .context("Kubernetes cluster bağlantısı kurulamadı (~/.kube/config kontrol edin)")?;
+pub async fn discover_cluster(context: Option<String>, include_system: bool) -> Result<KelpConfig> {
+    let client = build_kube_client(context.as_deref()).await?;
 
     let ns_api: Api<Namespace> = Api::all(client);
     let ns_list = ns_api.list(&ListParams::default()).await?;
 
     let mut valid_namespaces: BTreeSet<String> = BTreeSet::new();
     for ns in ns_list.items {
-        if let Some(name) = ns.metadata.name {
-            if include_system || !SYSTEM_NAMESPACES.contains(&name.as_str()) {
-                valid_namespaces.insert(name);
-            }
+        if let Some(name) = ns.metadata.name
+            && (include_system || !SYSTEM_NAMESPACES.contains(&name.as_str()))
+        {
+            valid_namespaces.insert(name);
         }
     }
 
