@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "kelp-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "kelp-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "k8s-openapi",
