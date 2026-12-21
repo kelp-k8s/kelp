@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to **Kelp** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.4.1] - 2026-12-21
+
+### Changed
+- Polished the interactive welcome banner with a turquoise rounded frame and clearer `Config` / `Context` visual hierarchy.
+- Upgraded `kelp status` output with status dot badges (`● deployed`, `● failed`, `● pending-*`), column contrast hierarchy, and a release/namespace count + timing summary footer.
+- Upgraded the live `/` slash-command palette into a rounded bordered card with a dark-teal active selection highlight and inline shortcut bar using 256-color ANSI (compatible across macOS Terminal.app, iTerm2, Ghostty, Warp, Kitty, and VS Code).
+- Consolidated macOS release builds onto a single runner with explicit deployment targets (`MACOSX_DEPLOYMENT_TARGET=11.0` for Apple Silicon and `10.15` for Intel x86_64) and upgraded GitHub Actions workflows to Node 24–native action versions.
+
+## [0.4.0] - 2026-12-21
+
+### Added
+- **Interactive slash-command shell (`kelp`)**: Running `kelp` with no arguments launches an inline interactive REPL (preserving terminal scrollback) with a live filterable `/` command menu, `↑`/`↓` navigation, `Tab` completion for commands/zones/releases, command history, and persistent session state (`/context`, `/dry-run`, `/config`, `/habitats`, `/releases`, `/lang`).
+- **Colorized terminal output**: TTY-aware colors for `status` tables, unified `diff` hunks, and `upgrade`/`rollback` results (automatically plain text when piped).
+- **Internationalization (`--lang` / `/lang`)**: Full English default across CLI help, core errors, and interactive shell, with optional Turkish support (`--lang tr` or `/lang tr`).
+
+## [0.3.0] - 2026-12-21
+
+### Added
+- **`kelp diff`**: Parallel unified diff comparing live Helm manifests (`helm get manifest`) against freshly rendered charts (`helm template`) with zero external plugins required.
+- **`kelp rollback`**: Parallel `helm rollback` across targeted habitat zones with `--target`, `--release`, `--revision`, and `--dry-run` support.
+- **Label-based habitat resolution (`habitat.labels`)**: Dynamic Kubernetes namespace discovery via label selectors combined with explicit `names`, `exclude` rules, and `-c/--context` support across all commands.
+- **CI & release automation**: Added GitHub Actions CI (`rustfmt`, `clippy -D warnings`, `cargo test`) and an automated `kelp-k8s/homebrew-tap` formula update job on tag releases.
+
+### Changed
+- Upgraded workspace crates (`kelp-core` and `kelp-cli`) to Rust edition 2024.
+
+## [0.2.0] - 2026-12-21
+
+### Added
+- **`kelp status`**: Tabular overview of Helm releases filtered by configured `kelp.yaml` habitat zones.
+- **`kelp build`**: Kustomize-style multi-namespace YAML generation combining recursive `deep_merge` patches, resource matchers, common labels, and name prefix/suffix transformers.
+- Comprehensive English `README.md` and MIT `LICENSE`.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+- Initial Rust workspace (`kelp-core` and `kelp-cli`).
+- **`kelp init`**: Automatic cluster namespace and Helm release discovery into `kelp.yaml`.
+- **`kelp upgrade`**: Concurrent `helm upgrade --install` runner with `--dry-run`, atomic rollbacks, timeouts, and per-zone overrides.
+- Cross-platform release builds for macOS (ARM64 & Intel) and Linux (AMD64 & ARM64) distributed via `kelp-k8s/homebrew-tap`.
+
+[0.4.1]: https://github.com/kelp-k8s/kelp/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/kelp-k8s/kelp/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/kelp-k8s/kelp/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/kelp-k8s/kelp/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/kelp-k8s/kelp/releases/tag/v0.1.0

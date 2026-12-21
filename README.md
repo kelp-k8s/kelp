@@ -1,8 +1,17 @@
 # Kelp
 
+[![CI](https://github.com/kelp-k8s/kelp/actions/workflows/ci.yml/badge.svg)](https://github.com/kelp-k8s/kelp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kelp-k8s/kelp?color=5ce1e6)](https://github.com/kelp-k8s/kelp/releases/latest)
+[![Homebrew](https://img.shields.io/badge/homebrew-kelp--k8s%2Ftap-fbb040?logo=homebrew&logoColor=white)](https://github.com/kelp-k8s/homebrew-tap)
+[![License: MIT](https://img.shields.io/github/license/kelp-k8s/kelp)](LICENSE)
+
 > **Many namespaces. One command.** Bulk Kubernetes namespace management built on Helm.
 
-Kelp is a fast, lightweight CLI written in Rust for managing Helm releases and Kubernetes manifests across many namespaces at once. Group your namespaces into declarative **habitats** in a single `kelp.yaml` file, then inspect, render, or upgrade them in parallel with one command.
+<p align="center">
+  <img src="assets/kelp-cli-preview.png" alt="Kelp interactive CLI preview showing /status table and live / slash-command menu" width="680" />
+</p>
+
+Kelp is a fast, lightweight CLI written in Rust for managing Helm releases and Kubernetes manifests across many namespaces at once. Group your namespaces into declarative **habitats** in a single `kelp.yaml` file, then inspect, diff, render, upgrade, or roll back in parallel with one command.
 
 ## Features
 
@@ -226,6 +235,11 @@ kelp build [-b, --base <PATH>] [-p, --patch <FILE>] [-t, --target <ZONE>] [--nam
 - `--name-suffix <SUFFIX>` — Suffix to append to resource names.
 - `-o, --output <FILE>` — Write rendered YAML to a file instead of stdout.
 
+## Contributing & Changelog
+
+- See [CHANGELOG.md](CHANGELOG.md) for the full release history.
+- Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
 ## License
 
-This project is licensed under the **MIT License**.
+This project is licensed under the [MIT License](LICENSE).
