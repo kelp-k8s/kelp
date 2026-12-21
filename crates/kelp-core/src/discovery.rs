@@ -35,15 +35,15 @@ async fn fetch_helm_releases(context: Option<&str>) -> Result<Vec<HelmListItem>>
     let output = cmd
         .output()
         .await
-        .context("'helm' komutu çalıştırılamadı. PATH üzerinde kurulu olduğundan emin olun.")?;
+        .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("Helm listeleme hatası: {}", stderr.trim());
+        anyhow::bail!("Helm list failed: {}", stderr.trim());
     }
 
     let releases: Vec<HelmListItem> =
-        serde_json::from_slice(&output.stdout).context("Helm JSON çıktısı ayrıştırılamadı")?;
+        serde_json::from_slice(&output.stdout).context("Failed to parse Helm JSON output")?;
 
     Ok(releases)
 }

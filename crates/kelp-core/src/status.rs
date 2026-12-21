@@ -97,11 +97,11 @@ pub async fn get_status(
     let output = cmd
         .output()
         .await
-        .context("'helm' komutu çalıştırılamadı. PATH üzerinde kurulu olduğundan emin olun.")?;
+        .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("Helm listeleme hatası: {}", stderr.trim());
+        anyhow::bail!("Helm list failed: {}", stderr.trim());
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -110,7 +110,7 @@ pub async fn get_status(
     }
 
     let entries: Vec<HelmListEntry> =
-        serde_json::from_str(&stdout).context("Helm JSON çıktısı ayrıştırılamadı")?;
+        serde_json::from_str(&stdout).context("Failed to parse Helm JSON output")?;
 
     Ok(filter_entries(entries, &ns_to_zones))
 }

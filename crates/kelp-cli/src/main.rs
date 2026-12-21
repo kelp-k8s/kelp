@@ -4,7 +4,8 @@ mod repl;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use commands::{
-    BuildArgs, SessionContext, cmd_build, cmd_diff, cmd_init, cmd_rollback, cmd_status, cmd_upgrade,
+    BuildArgs, Lang, SessionContext, cmd_build, cmd_diff, cmd_init, cmd_rollback, cmd_status,
+    cmd_upgrade,
 };
 use std::path::PathBuf;
 
@@ -15,14 +16,21 @@ use std::path::PathBuf;
     about = "Many namespaces. One command. Bulk Kubernetes namespace management built on Helm"
 )]
 struct Cli {
+    /// Path to kelp.yaml configuration file
     #[arg(short = 'f', long, global = true, default_value = "kelp.yaml")]
     config: PathBuf,
 
+    /// Kubernetes kubeconfig context override
     #[arg(short = 'c', long, global = true)]
     context: Option<String>,
 
+    /// Simulate changes without applying them to the cluster
     #[arg(long, global = true)]
     dry_run: bool,
+
+    /// Interface language (en default, tr supported)
+    #[arg(long, global = true, value_enum, default_value_t = Lang::En)]
+    lang: Lang,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -30,67 +38,69 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Cluster içindeki namespace ve Helm release'leri tarayıp kelp.yaml oluştur
+    /// Discover cluster namespaces and Helm releases and write kelp.yaml
     Init {
+        /// Include system namespaces (kube-system, kube-public, kube-node-lease)
         #[arg(long)]
         include_system: bool,
+        /// Overwrite existing kelp.yaml
         #[arg(long)]
         force: bool,
     },
-    /// Hedef habitat bölgelerindeki Helm release'leri toplu güncelle
+    /// Upgrade Helm releases in parallel across targeted habitat zones
     Upgrade {
-        /// Belirli bir habitat bölgesini filtrele
+        /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
     },
-    /// Habitat bölgelerindeki Helm release durumlarını tablo olarak listele
+    /// Show Helm release status across habitat zones as a table
     Status {
-        /// Belirli bir habitat bölgesini filtrele
+        /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
     },
-    /// Mevcut canlı Helm manifestleri ile yeni sürüm arasındaki farkı göster
+    /// Preview unified diff between live Helm manifests and rendered charts
     Diff {
-        /// Belirli bir habitat bölgesini filtrele
+        /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
-        /// Belirli bir release adını filtrele
+        /// Filter to a specific release name
         #[arg(short, long)]
         release: Option<String>,
-        /// Değişen satırların etrafında gösterilecek bağlam satırı sayısı
+        /// Number of unchanged context lines around each diff hunk
         #[arg(long, default_value_t = 3)]
         context_lines: usize,
     },
-    /// Hedef habitat bölgelerindeki Helm release'leri önceki bir revizyona geri al
+    /// Roll back Helm releases across targeted habitat zones
     Rollback {
-        /// Belirli bir habitat bölgesini filtrele
+        /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
-        /// Belirli bir release adını filtrele
+        /// Filter to a specific release name
         #[arg(short, long)]
         release: Option<String>,
-        /// Hedef Helm revizyon numarası (belirtilmezse bir önceki revizyon)
+        /// Target Helm revision number (omit to roll back to previous revision)
         #[arg(long)]
         revision: Option<u32>,
     },
-    /// Overlay (deep_merge + transformers) uygulayarak hedef namespace'ler için YAML üret
+    /// Render YAML manifests using deep_merge overlays and transformers
     Build {
-        /// Temel manifest dosyası veya dizini (belirtilmezse release'ler helm template ile üretilir)
+        /// Base manifest file or directory (if omitted, renders releases via helm template)
         #[arg(short, long)]
         base: Option<PathBuf>,
-        /// deep_merge ile birleştirilecek ek overlay YAML dosyası
+        /// Additional overlay YAML file merged via deep_merge
         #[arg(short, long)]
         patch: Option<PathBuf>,
-        /// Belirli bir habitat bölgesini filtrele
+        /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
-        /// Kaynak adlarına eklenecek önek
+        /// Prefix to prepend to resource names
         #[arg(long)]
         name_prefix: Option<String>,
-        /// Kaynak adlarına eklenecek sonek
+        /// Suffix to append to resource names
         #[arg(long)]
         name_suffix: Option<String>,
-        /// Çıktı dosyası (belirtilmezse stdout'a yazılır)
+        /// Output file path (writes to stdout if omitted)
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -103,6 +113,7 @@ async fn main() -> Result<()> {
         config: cli.config,
         context: cli.context,
         dry_run: cli.dry_run,
+        lang: cli.lang,
     };
 
     match cli.command {

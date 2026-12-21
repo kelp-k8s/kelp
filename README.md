@@ -57,6 +57,7 @@ Inside the interactive shell:
   - `/context [name|clear]` — switch or reset the active kubeconfig context
   - `/dry-run [on|off]` — toggle session-wide dry-run mode
   - `/config [path|reload]` — reload or switch the active `kelp.yaml`
+  - `/lang [en|tr]` — switch interface language (`en` default, `tr` supported)
   - `/clear`, `/help`, `/exit`
 
 All one-shot CLI commands below continue to work non-interactively for scripts and CI pipelines.
@@ -149,6 +150,7 @@ These flags can be passed before or after any subcommand:
 | `-f, --config <CONFIG>` | Path to the Kelp configuration file | `kelp.yaml` |
 | `-c, --context <CONTEXT>` | Override the Kubernetes kubeconfig context | Config `defaults.context` / active context |
 | `--dry-run` | Simulate actions without applying cluster changes | `false` |
+| `--lang <LANG>` | Interface language (`en` or `tr`) | `en` |
 | `-h, --help` | Print help information | — |
 | `-V, --version` | Print version information | — |
 

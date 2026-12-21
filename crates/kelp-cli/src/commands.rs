@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use clap::ValueEnum;
 use crossterm::style::Stylize;
 use kelp_core::config::{Defaults, KelpConfig, ReleaseEntry, ReleaseOverride};
 use kelp_core::habitat::{resolve_zone_namespace_pairs, resolve_zones};
@@ -12,11 +13,35 @@ use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum Lang {
+    #[default]
+    En,
+    Tr,
+}
+
+impl Lang {
+    pub fn pick<'a>(self, en: &'a str, tr: &'a str) -> &'a str {
+        match self {
+            Lang::En => en,
+            Lang::Tr => tr,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Tr => "tr",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionContext {
     pub config: PathBuf,
     pub context: Option<String>,
     pub dry_run: bool,
+    pub lang: Lang,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,15 +58,21 @@ fn use_color() -> bool {
     io::stdout().is_terminal()
 }
 
-pub fn load_config(path: &Path) -> Result<KelpConfig> {
-    let content = fs::read_to_string(path).with_context(|| {
-        format!(
+pub fn load_config(path: &Path, lang: Lang) -> Result<KelpConfig> {
+    let content = fs::read_to_string(path).with_context(|| match lang {
+        Lang::En => format!(
+            "Failed to read '{}'. Run 'kelp init' or '/init' first.",
+            path.display()
+        ),
+        Lang::Tr => format!(
             "'{}' okunamadı. Önce 'kelp init' veya '/init' çalıştırın.",
             path.display()
-        )
+        ),
     })?;
-    let cfg: KelpConfig = serde_yaml::from_str(&content)
-        .with_context(|| format!("'{}' geçerli bir KelpConfig YAML değil", path.display()))?;
+    let cfg: KelpConfig = serde_yaml::from_str(&content).with_context(|| match lang {
+        Lang::En => format!("'{}' is not a valid KelpConfig YAML file", path.display()),
+        Lang::Tr => format!("'{}' geçerli bir KelpConfig YAML değil", path.display()),
+    })?;
     Ok(cfg)
 }
 
@@ -66,9 +97,15 @@ fn format_status_cell(status: &str, width: usize, color: bool) -> String {
     }
 }
 
-pub fn print_status_table(statuses: &[ReleaseStatus]) {
+pub fn print_status_table(statuses: &[ReleaseStatus], lang: Lang) {
     if statuses.is_empty() {
-        println!("Eşleşen Helm release bulunamadı.");
+        println!(
+            "{}",
+            lang.pick(
+                "No matching Helm releases found.",
+                "Eşleşen Helm release bulunamadı."
+            )
+        );
         return;
     }
 
@@ -169,9 +206,15 @@ fn print_colored_diff(diff_text: &str) {
 }
 
 pub fn cmd_habitats(session: &SessionContext) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
     if cfg.habitat.is_empty() {
-        println!("Tanımlı habitat bölgesi yok.");
+        println!(
+            "{}",
+            session.lang.pick(
+                "No habitat zones configured.",
+                "Tanımlı habitat bölgesi yok."
+            )
+        );
         return Ok(());
     }
 
@@ -221,9 +264,14 @@ pub fn cmd_habitats(session: &SessionContext) -> Result<()> {
 }
 
 pub fn cmd_releases(session: &SessionContext) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
     if cfg.releases.is_empty() {
-        println!("Tanımlı Helm release yok.");
+        println!(
+            "{}",
+            session
+                .lang
+                .pick("No Helm releases configured.", "Tanımlı Helm release yok.")
+        );
         return Ok(());
     }
 
@@ -261,28 +309,48 @@ pub fn cmd_releases(session: &SessionContext) -> Result<()> {
 
 pub async fn cmd_init(session: &SessionContext, include_system: bool, force: bool) -> Result<()> {
     if session.config.exists() && !force {
-        anyhow::bail!(
-            "'{}' zaten mevcut. Üzerine yazmak için '--force' bayrağını kullanın.",
-            session.config.display()
-        );
+        match session.lang {
+            Lang::En => anyhow::bail!(
+                "'{}' already exists. Use '--force' to overwrite it.",
+                session.config.display()
+            ),
+            Lang::Tr => anyhow::bail!(
+                "'{}' zaten mevcut. Üzerine yazmak için '--force' bayrağını kullanın.",
+                session.config.display()
+            ),
+        }
     }
 
-    println!("Cluster taranıyor (namespace ve Helm release'ler)...");
+    println!(
+        "{}",
+        session.lang.pick(
+            "Scanning cluster (namespaces and Helm releases)...",
+            "Cluster taranıyor (namespace ve Helm release'ler)..."
+        )
+    );
     let cfg =
         kelp_core::discovery::discover_cluster(session.context.clone(), include_system).await?;
     let yaml = serde_yaml::to_string(&cfg)?;
     fs::write(&session.config, yaml)?;
-    println!(
-        "Başarılı: {} habitat bölgesi ve {} release '{}' dosyasına yazıldı.",
-        cfg.habitat.len(),
-        cfg.releases.len(),
-        session.config.display()
-    );
+    match session.lang {
+        Lang::En => println!(
+            "Done: wrote {} habitat zone(s) and {} release(s) to '{}'.",
+            cfg.habitat.len(),
+            cfg.releases.len(),
+            session.config.display()
+        ),
+        Lang::Tr => println!(
+            "Başarılı: {} habitat bölgesi ve {} release '{}' dosyasına yazıldı.",
+            cfg.habitat.len(),
+            cfg.releases.len(),
+            session.config.display()
+        ),
+    }
     Ok(())
 }
 
 pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
 
@@ -328,14 +396,22 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
                         "{mark} {:<20} ({} ms) - {}",
                         r.namespace,
                         r.duration_ms,
-                        r.error.as_deref().unwrap_or("bilinmeyen hata")
+                        r.error.as_deref().unwrap_or_else(|| session
+                            .lang
+                            .pick("unknown error", "bilinmeyen hata"))
                     );
                 }
             }
-            println!(
-                "Özet ({} / {}): {} başarılı, {} başarısız (toplam {}).",
-                release.name, zone_name, report.succeeded, report.failed, report.total
-            );
+            match session.lang {
+                Lang::En => println!(
+                    "Summary ({} / {}): {} succeeded, {} failed (total {}).",
+                    release.name, zone_name, report.succeeded, report.failed, report.total
+                ),
+                Lang::Tr => println!(
+                    "Özet ({} / {}): {} başarılı, {} başarısız (toplam {}).",
+                    release.name, zone_name, report.succeeded, report.failed, report.total
+                ),
+            }
         }
     }
 
@@ -343,10 +419,10 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
 }
 
 pub async fn cmd_status(session: &SessionContext, target: Option<String>) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
     let statuses =
         kelp_core::status::get_status(&cfg, target.as_deref(), session.context.as_deref()).await?;
-    print_status_table(&statuses);
+    print_status_table(&statuses, session.lang);
     Ok(())
 }
 
@@ -356,7 +432,7 @@ pub async fn cmd_diff(
     release_filter: Option<String>,
     context_lines: usize,
 ) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut any_diff = false;
@@ -405,7 +481,11 @@ pub async fn cmd_diff(
                     );
                 } else if let Some(diff_text) = item.diff {
                     any_diff = true;
-                    let tag = if item.is_new { "YENİ" } else { "DEĞİŞTİ" };
+                    let tag = if item.is_new {
+                        session.lang.pick("NEW", "YENİ")
+                    } else {
+                        session.lang.pick("CHANGED", "DEĞİŞTİ")
+                    };
                     let heading = format!(
                         "==> [{}] {} / {} ({})",
                         tag, item.zone, item.namespace, item.release
@@ -417,8 +497,9 @@ pub async fn cmd_diff(
                     }
                     print_colored_diff(&diff_text);
                 } else {
+                    let no_changes = session.lang.pick("no changes", "değişiklik yok");
                     let line = format!(
-                        "= {} / {} ({}): değişiklik yok",
+                        "= {} / {} ({}): {no_changes}",
                         item.zone, item.namespace, item.release
                     );
                     if color {
@@ -432,7 +513,13 @@ pub async fn cmd_diff(
     }
 
     if !any_diff {
-        println!("Tüm hedef release'ler güncel.");
+        println!(
+            "{}",
+            session.lang.pick(
+                "All targeted releases are up to date.",
+                "Tüm hedef release'ler güncel."
+            )
+        );
     }
 
     Ok(())
@@ -444,7 +531,7 @@ pub async fn cmd_rollback(
     release_filter: Option<String>,
     revision: Option<u32>,
 ) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
 
@@ -495,14 +582,22 @@ pub async fn cmd_rollback(
                         "{mark} {:<20} ({} ms) - {}",
                         r.namespace,
                         r.duration_ms,
-                        r.error.as_deref().unwrap_or("bilinmeyen hata")
+                        r.error.as_deref().unwrap_or_else(|| session
+                            .lang
+                            .pick("unknown error", "bilinmeyen hata"))
                     );
                 }
             }
-            println!(
-                "Rollback Özeti ({} / {}): {} başarılı, {} başarısız (toplam {}).",
-                release.name, zone_name, report.succeeded, report.failed, report.total
-            );
+            match session.lang {
+                Lang::En => println!(
+                    "Rollback summary ({} / {}): {} succeeded, {} failed (total {}).",
+                    release.name, zone_name, report.succeeded, report.failed, report.total
+                ),
+                Lang::Tr => println!(
+                    "Rollback Özeti ({} / {}): {} başarılı, {} başarısız (toplam {}).",
+                    release.name, zone_name, report.succeeded, report.failed, report.total
+                ),
+            }
         }
     }
 
@@ -523,7 +618,7 @@ fn parse_yaml_documents(content: &str) -> Result<Vec<Value>> {
 fn load_manifest_documents(path: &Path) -> Result<Vec<Value>> {
     if path.is_dir() {
         let mut files: Vec<PathBuf> = fs::read_dir(path)
-            .with_context(|| format!("'{}' dizini okunamadı", path.display()))?
+            .with_context(|| format!("Failed to read directory '{}'", path.display()))?
             .filter_map(|e| e.ok().map(|entry| entry.path()))
             .filter(|p| {
                 p.is_file()
@@ -538,18 +633,18 @@ fn load_manifest_documents(path: &Path) -> Result<Vec<Value>> {
         let mut docs = Vec::new();
         for file in files {
             let content = fs::read_to_string(&file)
-                .with_context(|| format!("'{}' dosyası okunamadı", file.display()))?;
+                .with_context(|| format!("Failed to read file '{}'", file.display()))?;
             docs.extend(
                 parse_yaml_documents(&content)
-                    .with_context(|| format!("'{}' YAML ayrıştırılamadı", file.display()))?,
+                    .with_context(|| format!("Failed to parse YAML in '{}'", file.display()))?,
             );
         }
         Ok(docs)
     } else {
         let content = fs::read_to_string(path)
-            .with_context(|| format!("'{}' dosyası okunamadı", path.display()))?;
+            .with_context(|| format!("Failed to read file '{}'", path.display()))?;
         parse_yaml_documents(&content)
-            .with_context(|| format!("'{}' YAML ayrıştırılamadı", path.display()))
+            .with_context(|| format!("Failed to parse YAML in '{}'", path.display()))
     }
 }
 
@@ -697,12 +792,12 @@ async fn render_helm_template(
     let output = cmd
         .output()
         .await
-        .context("'helm' komutu çalıştırılamadı. PATH üzerinde kurulu olduğundan emin olun.")?;
+        .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!(
-            "Helm template hatası ({} / {}): {}",
+            "helm template failed ({} / {}): {}",
             release.name,
             namespace,
             stderr.trim()
@@ -710,18 +805,18 @@ async fn render_helm_template(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_yaml_documents(&stdout).context("Helm template YAML çıktısı ayrıştırılamadı")
+    parse_yaml_documents(&stdout).context("Failed to parse helm template YAML output")
 }
 
 pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> {
-    let cfg = load_config(&session.config)?;
+    let cfg = load_config(&session.config, session.lang)?;
 
     let extra_patch: Option<Value> = match args.patch {
         Some(ref patch_path) => {
             let content = fs::read_to_string(patch_path)
-                .with_context(|| format!("Patch dosyası okunamadı: '{}'", patch_path.display()))?;
+                .with_context(|| format!("Failed to read patch file '{}'", patch_path.display()))?;
             let val: Value = serde_yaml::from_str(&content).with_context(|| {
-                format!("Patch YAML ayrıştırılamadı: '{}'", patch_path.display())
+                format!("Failed to parse patch YAML '{}'", patch_path.display())
             })?;
             Some(val)
         }
@@ -758,10 +853,16 @@ pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> 
         }
     } else {
         if cfg.releases.is_empty() {
-            anyhow::bail!(
-                "Manifest kaynağı bulunamadı. '--base <dosya|dizin>' belirtin veya '{}' içinde release tanımlayın.",
-                session.config.display()
-            );
+            match session.lang {
+                Lang::En => anyhow::bail!(
+                    "No manifest source found. Specify '--base <file|dir>' or define releases in '{}'.",
+                    session.config.display()
+                ),
+                Lang::Tr => anyhow::bail!(
+                    "Manifest kaynağı bulunamadı. '--base <dosya|dizin>' belirtin veya '{}' içinde release tanımlayın.",
+                    session.config.display()
+                ),
+            }
         }
 
         let effective_ctx = session
@@ -793,19 +894,32 @@ pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> 
     }
 
     if rendered_docs.is_empty() {
-        println!("Üretilecek YAML manifesti bulunamadı.");
+        println!(
+            "{}",
+            session.lang.pick(
+                "No YAML manifests to render.",
+                "Üretilecek YAML manifesti bulunamadı."
+            )
+        );
         return Ok(());
     }
 
     let final_yaml = format!("{}\n", rendered_docs.join("\n---\n"));
     if let Some(out_path) = args.output {
         fs::write(&out_path, &final_yaml)
-            .with_context(|| format!("Çıktı dosyası yazılamadı: '{}'", out_path.display()))?;
-        println!(
-            "Başarılı: {} manifest '{}' dosyasına yazıldı.",
-            rendered_docs.len(),
-            out_path.display()
-        );
+            .with_context(|| format!("Failed to write output file '{}'", out_path.display()))?;
+        match session.lang {
+            Lang::En => println!(
+                "Done: wrote {} manifest(s) to '{}'.",
+                rendered_docs.len(),
+                out_path.display()
+            ),
+            Lang::Tr => println!(
+                "Başarılı: {} manifest '{}' dosyasına yazıldı.",
+                rendered_docs.len(),
+                out_path.display()
+            ),
+        }
     } else {
         print!("{final_yaml}");
     }

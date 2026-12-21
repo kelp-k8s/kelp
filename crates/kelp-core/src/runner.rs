@@ -41,7 +41,7 @@ pub async fn upgrade_bulk(
             .clone()
             .acquire_owned()
             .await
-            .context("Semaphore izni alınamadı")?;
+            .context("Failed to acquire semaphore permit")?;
 
         let ns = ns.clone();
         let release = release.clone();
@@ -64,7 +64,7 @@ pub async fn upgrade_bulk(
                 success: false,
                 duration_ms: 0,
                 output: String::new(),
-                error: Some(format!("Görev panik/iptal hatası: {}", join_err)),
+                error: Some(format!("Task panicked or was cancelled: {}", join_err)),
             }),
         }
     }
@@ -163,7 +163,7 @@ async fn run_single_helm_upgrade(
             success: false,
             duration_ms: start.elapsed().as_millis(),
             output: String::new(),
-            error: Some(format!("helm çalıştırılamadı: {}", e)),
+            error: Some(format!("Failed to execute helm: {}", e)),
         },
     }
 }
@@ -184,7 +184,7 @@ pub async fn rollback_bulk(
             .clone()
             .acquire_owned()
             .await
-            .context("Semaphore izni alınamadı")?;
+            .context("Failed to acquire semaphore permit")?;
 
         let ns = ns.clone();
         let release = release.clone();
@@ -206,7 +206,7 @@ pub async fn rollback_bulk(
                 success: false,
                 duration_ms: 0,
                 output: String::new(),
-                error: Some(format!("Görev panik/iptal hatası: {}", join_err)),
+                error: Some(format!("Task panicked or was cancelled: {}", join_err)),
             }),
         }
     }
@@ -279,7 +279,7 @@ async fn run_single_helm_rollback(
             success: false,
             duration_ms: start.elapsed().as_millis(),
             output: String::new(),
-            error: Some(format!("helm çalıştırılamadı: {}", e)),
+            error: Some(format!("Failed to execute helm: {}", e)),
         },
     }
 }

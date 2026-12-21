@@ -1,5 +1,5 @@
 use crate::commands::{
-    BuildArgs, SessionContext, cmd_build, cmd_diff, cmd_habitats, cmd_init, cmd_releases,
+    BuildArgs, Lang, SessionContext, cmd_build, cmd_diff, cmd_habitats, cmd_init, cmd_releases,
     cmd_rollback, cmd_status, cmd_upgrade, load_config,
 };
 use anyhow::Result;
@@ -16,79 +16,106 @@ use std::path::PathBuf;
 struct SlashCommand {
     name: &'static str,
     usage: &'static str,
-    description: &'static str,
+    desc_en: &'static str,
+    desc_tr: &'static str,
+}
+
+impl SlashCommand {
+    fn description(&self, lang: Lang) -> &'static str {
+        lang.pick(self.desc_en, self.desc_tr)
+    }
 }
 
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/status",
         usage: "/status [zone]",
-        description: "Habitat bölgelerindeki Helm release durumlarını tablo olarak göster",
+        desc_en: "Show Helm release status across habitat zones",
+        desc_tr: "Habitat bölgelerindeki Helm release durumlarını tablo olarak göster",
     },
     SlashCommand {
         name: "/diff",
         usage: "/diff [zone] [--release <name>] [--context-lines <n>]",
-        description: "Canlı manifestler ile yeni chart arasındaki renkli farkı göster",
+        desc_en: "Preview colorized unified diff between live and rendered manifests",
+        desc_tr: "Canlı manifestler ile yeni chart arasındaki renkli farkı göster",
     },
     SlashCommand {
         name: "/upgrade",
         usage: "/upgrade [zone]",
-        description: "Hedef habitat bölgelerindeki Helm release'leri paralel güncelle",
+        desc_en: "Upgrade Helm releases in parallel across target zones",
+        desc_tr: "Hedef habitat bölgelerindeki Helm release'leri paralel güncelle",
     },
     SlashCommand {
         name: "/rollback",
         usage: "/rollback [zone] [--release <name>] [--revision <n>]",
-        description: "Hedef release'leri önceki bir revizyona geri al",
+        desc_en: "Roll back Helm releases to a previous revision",
+        desc_tr: "Hedef release'leri önceki bir revizyona geri al",
     },
     SlashCommand {
         name: "/build",
         usage: "/build [--base <path>] [--patch <file>] [-t <zone>] [-o <file>]",
-        description: "Overlay (deep_merge + transformers) uygulayarak YAML üret",
+        desc_en: "Render YAML manifests with deep_merge overlays and transformers",
+        desc_tr: "Overlay (deep_merge + transformers) uygulayarak YAML üret",
     },
     SlashCommand {
         name: "/init",
         usage: "/init [--include-system] [--force]",
-        description: "Cluster'ı tara ve kelp.yaml oluştur",
+        desc_en: "Discover cluster namespaces/releases and write kelp.yaml",
+        desc_tr: "Cluster'ı tara ve kelp.yaml oluştur",
     },
     SlashCommand {
         name: "/habitats",
         usage: "/habitats",
-        description: "kelp.yaml içindeki habitat bölgelerini listele",
+        desc_en: "List configured habitat zones, labels, and exclusions",
+        desc_tr: "kelp.yaml içindeki habitat bölgelerini listele",
     },
     SlashCommand {
         name: "/releases",
         usage: "/releases",
-        description: "kelp.yaml içindeki Helm release ve override'ları listele",
+        desc_en: "List configured Helm releases and zone overrides",
+        desc_tr: "kelp.yaml içindeki Helm release ve override'ları listele",
     },
     SlashCommand {
         name: "/context",
         usage: "/context [name|clear]",
-        description: "Aktif Kubernetes context'ini göster veya değiştir",
+        desc_en: "View or switch the active Kubernetes context",
+        desc_tr: "Aktif Kubernetes context'ini göster veya değiştir",
     },
     SlashCommand {
         name: "/dry-run",
         usage: "/dry-run [on|off]",
-        description: "Oturum için dry-run modunu aç veya kapat",
+        desc_en: "Toggle session-wide dry-run mode",
+        desc_tr: "Oturum için dry-run modunu aç veya kapat",
     },
     SlashCommand {
         name: "/config",
         usage: "/config [path|reload]",
-        description: "Aktif kelp.yaml yolunu göster, yenile veya değiştir",
+        desc_en: "View, reload, or switch the active kelp.yaml file",
+        desc_tr: "Aktif kelp.yaml yolunu göster, yenile veya değiştir",
+    },
+    SlashCommand {
+        name: "/lang",
+        usage: "/lang [en|tr]",
+        desc_en: "Switch interface language (en default, tr supported)",
+        desc_tr: "Arayüz dilini değiştir (en varsayılan, tr desteklenir)",
     },
     SlashCommand {
         name: "/clear",
         usage: "/clear",
-        description: "Ekranı temizle ve başlığı yeniden göster",
+        desc_en: "Clear screen and redraw header",
+        desc_tr: "Ekranı temizle ve başlığı yeniden göster",
     },
     SlashCommand {
         name: "/help",
         usage: "/help",
-        description: "Tüm slash komutlarını ve kısayolları listele",
+        desc_en: "Show all slash commands and shortcuts",
+        desc_tr: "Tüm slash komutlarını ve kısayolları listele",
     },
     SlashCommand {
         name: "/exit",
         usage: "/exit",
-        description: "İnteraktif kelp oturumundan çık",
+        desc_en: "Exit the interactive kelp session",
+        desc_tr: "İnteraktif kelp oturumundan çık",
     },
 ];
 
@@ -178,7 +205,7 @@ fn split_args(input: &str) -> Vec<String> {
 }
 
 fn known_zones_and_releases(session: &SessionContext) -> (Vec<String>, Vec<String>) {
-    match load_config(&session.config) {
+    match load_config(&session.config, session.lang) {
         Ok(cfg) => (
             cfg.habitat.keys().cloned().collect(),
             cfg.releases.into_iter().map(|r| r.name).collect(),
@@ -191,18 +218,33 @@ fn print_banner(session: &SessionContext) {
     let version = env!("CARGO_PKG_VERSION");
     let color = io::stdout().is_terminal();
 
-    let cfg_summary = match load_config(&session.config) {
-        Ok(cfg) => format!(
-            "{}  ({} habitat · {} release · {} patch)",
-            session.config.display(),
-            cfg.habitat.len(),
-            cfg.releases.len(),
-            cfg.patches.len()
-        ),
-        Err(_) => format!(
-            "{}  (bulunamadı — /init ile oluşturabilirsin)",
-            session.config.display()
-        ),
+    let cfg_summary = match load_config(&session.config, session.lang) {
+        Ok(cfg) => match session.lang {
+            Lang::En => format!(
+                "{}  ({} habitat(s) · {} release(s) · {} patch(es))",
+                session.config.display(),
+                cfg.habitat.len(),
+                cfg.releases.len(),
+                cfg.patches.len()
+            ),
+            Lang::Tr => format!(
+                "{}  ({} habitat · {} release · {} patch)",
+                session.config.display(),
+                cfg.habitat.len(),
+                cfg.releases.len(),
+                cfg.patches.len()
+            ),
+        },
+        Err(_) => match session.lang {
+            Lang::En => format!(
+                "{}  (not found — run /init to create)",
+                session.config.display()
+            ),
+            Lang::Tr => format!(
+                "{}  (bulunamadı — /init ile oluşturabilirsin)",
+                session.config.display()
+            ),
+        },
     };
 
     let ctx_label = session.context.as_deref().unwrap_or("default (kubeconfig)");
@@ -220,7 +262,14 @@ fn print_banner(session: &SessionContext) {
 
     let title_plain = format!("kelp  v{version}  —  Many namespaces. One command.");
     let cfg_plain = format!("Config   {cfg_summary}");
-    let ctx_plain = format!("Context  {ctx_label}  ·  Dry-run: {dry_label}");
+    let ctx_plain = format!(
+        "Context  {ctx_label}  ·  Dry-run: {dry_label}  ·  Lang: {}",
+        session.lang.code()
+    );
+    let hint = session.lang.pick(
+        "  / commands · ↑/↓ navigate · Tab complete · Ctrl+C exit",
+        "  / komut menüsü · ↑/↓ seç · Tab tamamla · Ctrl+C çıkış",
+    );
 
     println!();
     if color {
@@ -235,10 +284,7 @@ fn print_banner(session: &SessionContext) {
         println!("{}{}{}", "│".cyan(), pad(&cfg_plain), "│".cyan());
         println!("{}{}{}", "│".cyan(), pad(&ctx_plain), "│".cyan());
         println!("{}", bottom.cyan());
-        println!(
-            "{}",
-            "  / komut menüsü · ↑/↓ seç · Tab tamamla · Ctrl+C çıkış".dark_grey()
-        );
+        println!("{}", hint.dark_grey());
     } else {
         println!("{top}");
         println!("│{}│", pad(&title_plain));
@@ -246,28 +292,30 @@ fn print_banner(session: &SessionContext) {
         println!("│{}│", pad(&cfg_plain));
         println!("│{}│", pad(&ctx_plain));
         println!("{bottom}");
-        println!("  / komut menüsü · ↑/↓ seç · Tab tamamla · Ctrl+C çıkış");
+        println!("{hint}");
     }
     println!();
 }
 
-fn print_help() {
+fn print_help(lang: Lang) {
     let color = io::stdout().is_terminal();
+    let heading = lang.pick("Slash Commands", "Slash Komutları");
     if color {
-        println!("{}", "Slash Komutları".bold().cyan());
+        println!("{}", heading.bold().cyan());
         println!("{}", "─".repeat(76).dark_grey());
     } else {
-        println!("Slash Komutları");
+        println!("{heading}");
         println!("{}", "─".repeat(76));
     }
 
     for cmd in SLASH_COMMANDS {
         let padded_name = format!("{:<12}", cmd.name);
+        let desc = cmd.description(lang);
         if color {
-            println!("  {}  {}", padded_name.bold().green(), cmd.description);
+            println!("  {}  {}", padded_name.bold().green(), desc);
             println!("  {:<12}  {}", "", cmd.usage.dark_grey());
         } else {
-            println!("  {}  {}", padded_name, cmd.description);
+            println!("  {}  {}", padded_name, desc);
             println!("  {:<12}  {}", "", cmd.usage);
         }
     }
@@ -321,6 +369,7 @@ fn arg_completions(input: &str, zones: &[String], releases: &[String]) -> Vec<St
 
     let candidates: Vec<String> = match (cmd.as_str(), prev) {
         ("/dry-run", _) => vec!["on".to_string(), "off".to_string()],
+        ("/lang", _) => vec!["en".to_string(), "tr".to_string()],
         ("/context", _) => vec!["clear".to_string()],
         ("/config", _) => vec!["reload".to_string()],
         (_, Some("--release" | "-r")) => releases.to_vec(),
@@ -394,7 +443,6 @@ fn render_interactive_prompt(
         Vec::new()
     };
 
-    // Build inline ghost text when cursor is at the end of the buffer.
     let buf_chars = buf.chars().count();
     let ghost = if cursor_idx == buf_chars && slash_menu_active {
         matches
@@ -407,7 +455,6 @@ fn render_interactive_prompt(
         String::new()
     };
 
-    // Render prompt row
     queue!(
         out,
         cursor::MoveToColumn(0),
@@ -424,14 +471,19 @@ fn render_interactive_prompt(
         queue!(out, crossterm::style::Print(shown_ghost.dark_grey()))?;
     }
 
-    // Build rows below prompt
     let mut below_rows: Vec<(bool, String)> = Vec::new();
     if slash_menu_active {
         const MAX_VISIBLE: usize = 8;
         if matches.is_empty() {
             below_rows.push((
                 false,
-                "  Eşleşen slash komutu yok (/help yazın)".to_string(),
+                session
+                    .lang
+                    .pick(
+                        "  No matching slash command (type /help)",
+                        "  Eşleşen slash komutu yok (/help yazın)",
+                    )
+                    .to_string(),
             ));
         } else {
             let start = if selected >= MAX_VISIBLE {
@@ -444,34 +496,50 @@ fn render_interactive_prompt(
                 let abs_idx = start + idx;
                 let is_sel = abs_idx == selected;
                 let marker = if is_sel { "❯" } else { " " };
-                let line = format!("  {marker} {:<12}  {}", cmd.name, cmd.description);
+                let line = format!(
+                    "  {marker} {:<12}  {}",
+                    cmd.name,
+                    cmd.description(session.lang)
+                );
                 below_rows.push((is_sel, truncate_chars(&line, max_cols)));
             }
             if matches.len() > MAX_VISIBLE {
-                let footer = format!(
-                    "    … toplam {} komut (↑/↓ ile kaydır, Tab ile tamamla)",
-                    matches.len()
-                );
+                let footer = match session.lang {
+                    Lang::En => format!(
+                        "    … {} commands total (↑/↓ scroll, Tab complete)",
+                        matches.len()
+                    ),
+                    Lang::Tr => format!(
+                        "    … toplam {} komut (↑/↓ ile kaydır, Tab ile tamamla)",
+                        matches.len()
+                    ),
+                };
                 below_rows.push((false, truncate_chars(&footer, max_cols)));
             }
         }
     } else if buf.is_empty() {
-        below_rows.push((
-            false,
-            truncate_chars(
-                "  / yazarak komut menüsünü aç · ↑/↓ geçmiş · Tab tamamla · /exit çıkış",
-                max_cols,
-            ),
-        ));
+        let empty_hint = session.lang.pick(
+            "  Type / for command menu · ↑/↓ history · Tab complete · /exit to quit",
+            "  / yazarak komut menüsünü aç · ↑/↓ geçmiş · Tab tamamla · /exit çıkış",
+        );
+        below_rows.push((false, truncate_chars(empty_hint, max_cols)));
     } else {
         let first = buf.split_whitespace().next().unwrap_or("");
         let arg_hints = arg_completions(buf, zones, releases);
         let hint_line = if !arg_hints.is_empty() {
-            format!("  Tab önerileri: {}", arg_hints.join(", "))
+            let label = session.lang.pick("Tab suggestions", "Tab önerileri");
+            format!("  {label}: {}", arg_hints.join(", "))
         } else if let Some(cmd) = SLASH_COMMANDS.iter().find(|c| c.name == first) {
-            format!("  Kullanım: {}", cmd.usage)
+            let label = session.lang.pick("Usage", "Kullanım");
+            format!("  {label}: {}", cmd.usage)
         } else {
-            "  Enter ile çalıştır · Esc ile temizle".to_string()
+            session
+                .lang
+                .pick(
+                    "  Press Enter to run · Esc to clear",
+                    "  Enter ile çalıştır · Esc ile temizle",
+                )
+                .to_string()
         };
         below_rows.push((false, truncate_chars(&hint_line, max_cols)));
     }
@@ -728,7 +796,7 @@ fn parse_optional_target_and_flags(args: &[String]) -> Result<CommandFilterArgs>
                 i += 1;
                 parsed.target = Some(
                     args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--target için değer gerekli"))?
+                        .ok_or_else(|| anyhow::anyhow!("Missing value for --target"))?
                         .clone(),
                 );
             }
@@ -736,7 +804,7 @@ fn parse_optional_target_and_flags(args: &[String]) -> Result<CommandFilterArgs>
                 i += 1;
                 parsed.release = Some(
                     args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--release için değer gerekli"))?
+                        .ok_or_else(|| anyhow::anyhow!("Missing value for --release"))?
                         .clone(),
                 );
             }
@@ -744,20 +812,20 @@ fn parse_optional_target_and_flags(args: &[String]) -> Result<CommandFilterArgs>
                 i += 1;
                 let raw = args
                     .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--revision için sayısal değer gerekli"))?;
+                    .ok_or_else(|| anyhow::anyhow!("Missing numeric value for --revision"))?;
                 parsed.revision = Some(
                     raw.parse::<u32>()
-                        .map_err(|_| anyhow::anyhow!("Geçersiz revizyon: '{raw}'"))?,
+                        .map_err(|_| anyhow::anyhow!("Invalid revision: '{raw}'"))?,
                 );
             }
             "--context-lines" => {
                 i += 1;
                 let raw = args
                     .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--context-lines için sayı gerekli"))?;
+                    .ok_or_else(|| anyhow::anyhow!("Missing numeric value for --context-lines"))?;
                 parsed.context_lines = Some(
                     raw.parse::<usize>()
-                        .map_err(|_| anyhow::anyhow!("Geçersiz sayı: '{raw}'"))?,
+                        .map_err(|_| anyhow::anyhow!("Invalid number: '{raw}'"))?,
                 );
             }
             other if !other.starts_with('-') => {
@@ -770,10 +838,10 @@ fn parse_optional_target_and_flags(args: &[String]) -> Result<CommandFilterArgs>
                 {
                     parsed.revision = Some(rev);
                 } else {
-                    anyhow::bail!("Beklenmeyen argüman: '{other}'");
+                    anyhow::bail!("Unexpected argument: '{other}'");
                 }
             }
-            flag => anyhow::bail!("Bilinmeyen bayrak: '{flag}'"),
+            flag => anyhow::bail!("Unknown flag: '{flag}'"),
         }
         i += 1;
     }
@@ -790,21 +858,21 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs> {
                 i += 1;
                 let val = args
                     .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--base için dosya veya dizin yolu gerekli"))?;
+                    .ok_or_else(|| anyhow::anyhow!("Missing file or directory path for --base"))?;
                 out.base = Some(PathBuf::from(val));
             }
             "-p" | "--patch" => {
                 i += 1;
                 let val = args
                     .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--patch için dosya yolu gerekli"))?;
+                    .ok_or_else(|| anyhow::anyhow!("Missing file path for --patch"))?;
                 out.patch = Some(PathBuf::from(val));
             }
             "-t" | "--target" => {
                 i += 1;
                 out.target = Some(
                     args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--target için bölge adı gerekli"))?
+                        .ok_or_else(|| anyhow::anyhow!("Missing zone name for --target"))?
                         .clone(),
                 );
             }
@@ -812,7 +880,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs> {
                 i += 1;
                 out.name_prefix = Some(
                     args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--name-prefix için değer gerekli"))?
+                        .ok_or_else(|| anyhow::anyhow!("Missing value for --name-prefix"))?
                         .clone(),
                 );
             }
@@ -820,7 +888,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs> {
                 i += 1;
                 out.name_suffix = Some(
                     args.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--name-suffix için değer gerekli"))?
+                        .ok_or_else(|| anyhow::anyhow!("Missing value for --name-suffix"))?
                         .clone(),
                 );
             }
@@ -828,10 +896,10 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs> {
                 i += 1;
                 let val = args
                     .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--output için dosya yolu gerekli"))?;
+                    .ok_or_else(|| anyhow::anyhow!("Missing file path for --output"))?;
                 out.output = Some(PathBuf::from(val));
             }
-            flag => anyhow::bail!("Bilinmeyen /build argümanı: '{flag}'"),
+            flag => anyhow::bail!("Unknown /build argument: '{flag}'"),
         }
         i += 1;
     }
@@ -858,7 +926,7 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
 
     match normalized.as_str() {
         "/exit" | "/quit" | "/q" => return Ok(true),
-        "/help" | "/?" => print_help(),
+        "/help" | "/?" => print_help(session.lang),
         "/clear" => {
             if io::stdout().is_terminal() {
                 let mut out = io::stdout();
@@ -870,59 +938,115 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
         "/releases" => cmd_releases(session)?,
         "/context" => match rest.first().map(String::as_str) {
             None => {
-                println!(
-                    "Aktif context: {}",
-                    session.context.as_deref().unwrap_or("default (kubeconfig)")
-                );
+                let ctx = session.context.as_deref().unwrap_or("default (kubeconfig)");
+                match session.lang {
+                    Lang::En => println!("Active context: {ctx}"),
+                    Lang::Tr => println!("Aktif context: {ctx}"),
+                }
             }
             Some("clear" | "default" | "reset") => {
                 session.context = None;
-                println!("Context sıfırlandı (kubeconfig varsayılanı kullanılacak).");
+                println!(
+                    "{}",
+                    session.lang.pick(
+                        "Context cleared (using kubeconfig default).",
+                        "Context sıfırlandı (kubeconfig varsayılanı kullanılacak)."
+                    )
+                );
             }
             Some(ctx) => {
                 session.context = Some(ctx.to_string());
-                println!("Aktif context '{ctx}' olarak ayarlandı.");
+                match session.lang {
+                    Lang::En => println!("Active context set to '{ctx}'."),
+                    Lang::Tr => println!("Aktif context '{ctx}' olarak ayarlandı."),
+                }
             }
         },
         "/dry-run" => match rest.first().map(String::as_str) {
             None => {
                 session.dry_run = !session.dry_run;
-                println!(
-                    "Dry-run modu: {}",
-                    if session.dry_run { "AÇIK" } else { "KAPALI" }
-                );
+                match session.lang {
+                    Lang::En => println!(
+                        "Dry-run mode: {}",
+                        if session.dry_run { "ON" } else { "OFF" }
+                    ),
+                    Lang::Tr => println!(
+                        "Dry-run modu: {}",
+                        if session.dry_run { "AÇIK" } else { "KAPALI" }
+                    ),
+                }
             }
             Some("on" | "true" | "1") => {
                 session.dry_run = true;
-                println!("Dry-run modu: AÇIK");
+                println!(
+                    "{}",
+                    session.lang.pick("Dry-run mode: ON", "Dry-run modu: AÇIK")
+                );
             }
             Some("off" | "false" | "0") => {
                 session.dry_run = false;
-                println!("Dry-run modu: KAPALI");
+                println!(
+                    "{}",
+                    session
+                        .lang
+                        .pick("Dry-run mode: OFF", "Dry-run modu: KAPALI")
+                );
             }
-            Some(other) => anyhow::bail!("Geçersiz değer '{other}'. 'on' veya 'off' kullanın."),
+            Some(other) => match session.lang {
+                Lang::En => anyhow::bail!("Invalid value '{other}'. Use 'on' or 'off'."),
+                Lang::Tr => anyhow::bail!("Geçersiz değer '{other}'. 'on' veya 'off' kullanın."),
+            },
+        },
+        "/lang" => match rest.first().map(String::as_str) {
+            None => println!("Language: {}", session.lang.code()),
+            Some("en" | "english") => {
+                session.lang = Lang::En;
+                println!("Language set to English (en).");
+            }
+            Some("tr" | "turkish" | "türkçe") => {
+                session.lang = Lang::Tr;
+                println!("Dil Türkçe (tr) olarak ayarlandı.");
+            }
+            Some(other) => anyhow::bail!("Unsupported language '{other}'. Use 'en' or 'tr'."),
         },
         "/config" => match rest.first().map(String::as_str) {
             None | Some("reload") => {
-                let cfg = load_config(&session.config)?;
-                println!(
-                    "Config yüklendi: '{}' ({} habitat, {} release, {} patch).",
-                    session.config.display(),
-                    cfg.habitat.len(),
-                    cfg.releases.len(),
-                    cfg.patches.len()
-                );
+                let cfg = load_config(&session.config, session.lang)?;
+                match session.lang {
+                    Lang::En => println!(
+                        "Loaded config '{}' ({} habitat(s), {} release(s), {} patch(es)).",
+                        session.config.display(),
+                        cfg.habitat.len(),
+                        cfg.releases.len(),
+                        cfg.patches.len()
+                    ),
+                    Lang::Tr => println!(
+                        "Config yüklendi: '{}' ({} habitat, {} release, {} patch).",
+                        session.config.display(),
+                        cfg.habitat.len(),
+                        cfg.releases.len(),
+                        cfg.patches.len()
+                    ),
+                }
             }
             Some(path) => {
                 let new_path = PathBuf::from(path);
-                let cfg = load_config(&new_path)?;
+                let cfg = load_config(&new_path, session.lang)?;
                 session.config = new_path;
-                println!(
-                    "Aktif config '{}' olarak değiştirildi ({} habitat, {} release).",
-                    session.config.display(),
-                    cfg.habitat.len(),
-                    cfg.releases.len()
-                );
+                match session.lang {
+                    Lang::En => println!(
+                        "Switched active config to '{}' ({} habitat(s), {} release(s)).",
+                        session.config.display(),
+                        cfg.habitat.len(),
+                        cfg.releases.len()
+                    ),
+                    Lang::Tr => println!(
+                        "Aktif config '{}' olarak değiştirildi ({} habitat, {} release).",
+                        session.config.display(),
+                        cfg.habitat.len(),
+                        cfg.releases.len()
+                    ),
+                }
             }
         },
         "/init" => {
@@ -956,12 +1080,16 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
             let build_args = parse_build_args(rest)?;
             cmd_build(session, build_args).await?;
         }
-        _ => {
-            anyhow::bail!(
+        _ => match session.lang {
+            Lang::En => anyhow::bail!(
+                "Unknown command: '{}'. Type '/help' to see available commands.",
+                tokens[0]
+            ),
+            Lang::Tr => anyhow::bail!(
                 "Bilinmeyen komut: '{}'. Mevcut komutlar için '/help' yazın.",
                 tokens[0]
-            );
-        }
+            ),
+        },
     }
 
     Ok(false)
@@ -980,7 +1108,7 @@ pub async fn run_interactive(mut session: SessionContext) -> Result<()> {
             match execute_repl_line(&mut session, &line).await {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(e) => eprintln!("Hata: {e:#}"),
+                Err(e) => eprintln!("Error: {e:#}"),
             }
         }
         return Ok(());
@@ -989,7 +1117,7 @@ pub async fn run_interactive(mut session: SessionContext) -> Result<()> {
     loop {
         match read_prompt_tty(&session, &history)? {
             PromptOutcome::Exit => {
-                println!("{}", "Görüşürüz!".dark_grey());
+                println!("{}", session.lang.pick("Bye!", "Görüşürüz!").dark_grey());
                 break;
             }
             PromptOutcome::Line(line) => {
@@ -1000,7 +1128,7 @@ pub async fn run_interactive(mut session: SessionContext) -> Result<()> {
 
                 match execute_repl_line(&mut session, &trimmed).await {
                     Ok(true) => {
-                        println!("{}", "Görüşürüz!".dark_grey());
+                        println!("{}", session.lang.pick("Bye!", "Görüşürüz!").dark_grey());
                         break;
                     }
                     Ok(false) => {}

@@ -201,7 +201,7 @@ async fn fetch_live_manifest(
     let output = cmd
         .output()
         .await
-        .context("'helm' komutu çalıştırılamadı. PATH üzerinde kurulu olduğundan emin olun.")?;
+        .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
 
     if output.status.success() {
         Ok((String::from_utf8_lossy(&output.stdout).into_owned(), false))
@@ -210,7 +210,7 @@ async fn fetch_live_manifest(
         if stderr.to_lowercase().contains("not found") {
             Ok((String::new(), true))
         } else {
-            anyhow::bail!("helm get manifest hatası: {}", stderr.trim());
+            anyhow::bail!("helm get manifest failed: {}", stderr.trim());
         }
     }
 }
@@ -256,11 +256,11 @@ async fn render_desired_manifest(
     let output = cmd
         .output()
         .await
-        .context("'helm' komutu çalıştırılamadı. PATH üzerinde kurulu olduğundan emin olun.")?;
+        .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("helm template hatası: {}", stderr.trim());
+        anyhow::bail!("helm template failed: {}", stderr.trim());
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -283,7 +283,7 @@ pub async fn diff_bulk(
             .clone()
             .acquire_owned()
             .await
-            .context("Semaphore izni alınamadı")?;
+            .context("Failed to acquire semaphore permit")?;
 
         let ns = ns.clone();
         let zone = zone.to_string();
@@ -344,7 +344,7 @@ pub async fn diff_bulk(
                 is_new: false,
                 has_changes: false,
                 diff: None,
-                error: Some(format!("Görev panik/iptal hatası: {join_err}")),
+                error: Some(format!("Task panicked or was cancelled: {join_err}")),
             }),
         }
     }

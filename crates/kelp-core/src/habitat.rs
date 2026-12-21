@@ -25,12 +25,12 @@ pub async fn build_kube_client(context: Option<&str>) -> Result<Client> {
             };
             let config = Config::from_kubeconfig(&opts)
                 .await
-                .with_context(|| format!("'{ctx}' kubeconfig context yüklenemedi"))?;
-            Client::try_from(config).context("Kubernetes istemcisi oluşturulamadı")
+                .with_context(|| format!("Failed to load kubeconfig context '{ctx}'"))?;
+            Client::try_from(config).context("Failed to create Kubernetes client")
         }
         None => Client::try_default()
             .await
-            .context("Kubernetes cluster bağlantısı kurulamadı (~/.kube/config kontrol edin)"),
+            .context("Failed to connect to Kubernetes cluster (check ~/.kube/config)"),
     }
 }
 
@@ -69,7 +69,7 @@ pub async fn resolve_zones(
     if let Some(filter) = target_filter
         && !config.habitat.contains_key(filter)
     {
-        anyhow::bail!("Habitat bölgesi bulunamadı: '{filter}'");
+        anyhow::bail!("Habitat zone not found: '{filter}'");
     }
 
     let selected_zones: Vec<(&String, &HabitatZone)> = match allowed_zones {
@@ -106,7 +106,7 @@ pub async fn resolve_zones(
                     .list(&ListParams::default().labels(&selector))
                     .await
                     .with_context(|| {
-                        format!("'{zone_name}' bölgesi için namespace label sorgusu başarısız ({selector})")
+                        format!("Namespace label query failed for zone '{zone_name}' ({selector})")
                     })?;
                 list.items
                     .into_iter()
