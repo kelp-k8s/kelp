@@ -7,7 +7,7 @@ use crossterm::{
     cursor,
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
     execute, queue,
-    style::Stylize,
+    style::{Color, Stylize},
     terminal::{self, ClearType},
 };
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -214,85 +214,130 @@ fn known_zones_and_releases(session: &SessionContext) -> (Vec<String>, Vec<Strin
     }
 }
 
+const KELP_CYAN: Color = Color::AnsiValue(80);
+const KELP_BORDER: Color = Color::AnsiValue(30);
+const KELP_GREEN: Color = Color::AnsiValue(77);
+const KELP_MUTED: Color = Color::AnsiValue(245);
+const KELP_DIM: Color = Color::AnsiValue(240);
+const KELP_DIVIDER: Color = Color::AnsiValue(238);
+const KELP_SEL_BG: Color = Color::AnsiValue(23);
+
 fn print_banner(session: &SessionContext) {
     let version = env!("CARGO_PKG_VERSION");
     let color = io::stdout().is_terminal();
 
-    let cfg_summary = match load_config(&session.config, session.lang) {
+    let cfg_path = session.config.display().to_string();
+    let cfg_meta = match load_config(&session.config, session.lang) {
         Ok(cfg) => match session.lang {
             Lang::En => format!(
-                "{}  ({} habitat(s) · {} release(s) · {} patch(es))",
-                session.config.display(),
+                "({} habitat(s) · {} release(s) · {} patch(es))",
                 cfg.habitat.len(),
                 cfg.releases.len(),
                 cfg.patches.len()
             ),
             Lang::Tr => format!(
-                "{}  ({} habitat · {} release · {} patch)",
-                session.config.display(),
+                "({} habitat · {} release · {} patch)",
                 cfg.habitat.len(),
                 cfg.releases.len(),
                 cfg.patches.len()
             ),
         },
-        Err(_) => match session.lang {
-            Lang::En => format!(
-                "{}  (not found — run /init to create)",
-                session.config.display()
-            ),
-            Lang::Tr => format!(
-                "{}  (bulunamadı — /init ile oluşturabilirsin)",
-                session.config.display()
-            ),
-        },
+        Err(_) => session
+            .lang
+            .pick(
+                "(not found — run /init to create)",
+                "(bulunamadı — /init ile oluştur)",
+            )
+            .to_string(),
     };
 
     let ctx_label = session.context.as_deref().unwrap_or("default (kubeconfig)");
     let dry_label = if session.dry_run { "on" } else { "off" };
 
-    let inner_width = 64usize;
+    let inner_width = 68usize;
     let top = format!("╭{}╮", "─".repeat(inner_width));
     let bottom = format!("╰{}╯", "─".repeat(inner_width));
-    let pad = |text: &str| {
-        let trunc = truncate_chars(text, inner_width - 2);
-        let len = trunc.chars().count();
-        let spaces = " ".repeat((inner_width - 2).saturating_sub(len));
-        format!(" {trunc}{spaces} ")
-    };
 
-    let title_plain = format!("kelp  v{version}  —  Many namespaces. One command.");
-    let cfg_plain = format!("Config   {cfg_summary}");
-    let ctx_plain = format!(
-        "Context  {ctx_label}  ·  Dry-run: {dry_label}  ·  Lang: {}",
+    let pad_right = |used: usize| " ".repeat(inner_width.saturating_sub(used));
+
+    let title_tail = format!("  v{version}  —  Many namespaces. One command.");
+    let cfg_rest = format!("  {cfg_meta}");
+    let ctx_tail = format!(
+        "  ·  Dry-run: {dry_label}  ·  Lang: {}",
         session.lang.code()
-    );
-    let hint = session.lang.pick(
-        "  / commands · ↑/↓ navigate · Tab complete · Ctrl+C exit",
-        "  / komut menüsü · ↑/↓ seç · Tab tamamla · Ctrl+C çıkış",
     );
 
     println!();
     if color {
-        println!("{}", top.cyan());
+        let bar = "│".with(KELP_BORDER);
+        println!("{}", top.with(KELP_BORDER));
+
+        let tail_trunc = truncate_chars(&title_tail, inner_width.saturating_sub(8));
+        let used1 = 2 + 4 + tail_trunc.chars().count();
         println!(
-            "{}{}{}",
-            "│".cyan(),
-            pad(&title_plain).bold().green(),
-            "│".cyan()
+            "{bar}  {}{}{}{bar}",
+            "kelp".with(KELP_CYAN).bold(),
+            tail_trunc.with(KELP_MUTED),
+            pad_right(used1)
         );
-        println!("{}{}{}", "│".cyan(), " ".repeat(inner_width), "│".cyan());
-        println!("{}{}{}", "│".cyan(), pad(&cfg_plain), "│".cyan());
-        println!("{}{}{}", "│".cyan(), pad(&ctx_plain), "│".cyan());
-        println!("{}", bottom.cyan());
-        println!("{}", hint.dark_grey());
+
+        println!("{bar}{}{bar}", " ".repeat(inner_width));
+
+        let cfg_path_trunc = truncate_chars(&cfg_path, 22);
+        let cfg_meta_trunc = truncate_chars(
+            &cfg_rest,
+            inner_width.saturating_sub(14 + cfg_path_trunc.chars().count()),
+        );
+        let used2 = 2 + 10 + cfg_path_trunc.chars().count() + cfg_meta_trunc.chars().count();
+        println!(
+            "{bar}  {}{}{}{}{bar}",
+            format!("{:<10}", "Config").with(KELP_DIM),
+            cfg_path_trunc.white().bold(),
+            cfg_meta_trunc.with(KELP_MUTED),
+            pad_right(used2)
+        );
+
+        let ctx_trunc = truncate_chars(ctx_label, 24);
+        let ctx_tail_trunc = truncate_chars(
+            &ctx_tail,
+            inner_width.saturating_sub(14 + ctx_trunc.chars().count()),
+        );
+        let used3 = 2 + 10 + ctx_trunc.chars().count() + ctx_tail_trunc.chars().count();
+        let ctx_tail_styled = if session.dry_run {
+            ctx_tail_trunc.yellow().bold()
+        } else {
+            ctx_tail_trunc.with(KELP_MUTED)
+        };
+        println!(
+            "{bar}  {}{}{}{}{bar}",
+            format!("{:<10}", "Context").with(KELP_DIM),
+            ctx_trunc.with(KELP_CYAN),
+            ctx_tail_styled,
+            pad_right(used3)
+        );
+
+        println!("{}", bottom.with(KELP_BORDER));
     } else {
+        let pad_plain = |text: &str| {
+            let trunc = truncate_chars(text, inner_width - 4);
+            let len = trunc.chars().count();
+            format!(
+                "  {trunc}{}",
+                " ".repeat(inner_width.saturating_sub(len + 2))
+            )
+        };
         println!("{top}");
-        println!("│{}│", pad(&title_plain));
+        println!("│{}│", pad_plain(&format!("kelp{title_tail}")));
         println!("│{}│", " ".repeat(inner_width));
-        println!("│{}│", pad(&cfg_plain));
-        println!("│{}│", pad(&ctx_plain));
+        println!(
+            "│{}│",
+            pad_plain(&format!("{:<10}{cfg_path}{cfg_rest}", "Config"))
+        );
+        println!(
+            "│{}│",
+            pad_plain(&format!("{:<10}{ctx_label}{ctx_tail}", "Context"))
+        );
         println!("{bottom}");
-        println!("{hint}");
     }
     println!();
 }
@@ -335,14 +380,17 @@ fn prompt_prefix_plain(session: &SessionContext) -> String {
 }
 
 fn write_prompt_prefix(out: &mut io::Stdout, session: &SessionContext) -> Result<()> {
-    queue!(out, crossterm::style::Print("kelp".bold().green()))?;
+    queue!(out, crossterm::style::Print("kelp".with(KELP_GREEN).bold()))?;
     if let Some(ref ctx) = session.context {
-        queue!(out, crossterm::style::Print(format!(" ({ctx})").cyan()))?;
+        queue!(
+            out,
+            crossterm::style::Print(format!(" ({ctx})").with(KELP_CYAN))
+        )?;
     }
     if session.dry_run {
         queue!(out, crossterm::style::Print(" [dry-run]".yellow().bold()))?;
     }
-    queue!(out, crossterm::style::Print(" ❯ ".bold().cyan()))?;
+    queue!(out, crossterm::style::Print(" ❯ ".with(KELP_CYAN).bold()))?;
     Ok(())
 }
 
@@ -468,23 +516,45 @@ fn render_interactive_prompt(
     let remaining_for_ghost = avail_for_input.saturating_sub(shown_buf.chars().count());
     if !ghost.is_empty() && remaining_for_ghost > 0 {
         let shown_ghost = truncate_chars(&ghost, remaining_for_ghost);
-        queue!(out, crossterm::style::Print(shown_ghost.dark_grey()))?;
+        queue!(out, crossterm::style::Print(shown_ghost.with(KELP_DIM)))?;
     }
 
-    let mut below_rows: Vec<(bool, String)> = Vec::new();
+    queue!(out, terminal::Clear(ClearType::FromCursorDown))?;
+
+    let mut rows_drawn: u16 = 0;
+
     if slash_menu_active {
-        const MAX_VISIBLE: usize = 8;
+        const MAX_VISIBLE: usize = 7;
+        let box_width = max_cols.min(76);
+        let inner_w = box_width.saturating_sub(2);
+        let top_border = format!("╭{}╮", "─".repeat(inner_w));
+        let bot_border = format!("╰{}╯", "─".repeat(inner_w));
+
+        queue!(
+            out,
+            crossterm::style::Print("\r\n"),
+            crossterm::style::Print(top_border.with(KELP_DIVIDER))
+        )?;
+        rows_drawn += 1;
+
         if matches.is_empty() {
-            below_rows.push((
-                false,
-                session
-                    .lang
-                    .pick(
-                        "  No matching slash command (type /help)",
-                        "  Eşleşen slash komutu yok (/help yazın)",
-                    )
-                    .to_string(),
-            ));
+            let msg = truncate_chars(
+                session.lang.pick(
+                    "  No matching slash command (type /help)",
+                    "  Eşleşen slash komutu yok (/help yazın)",
+                ),
+                inner_w,
+            );
+            let pad = " ".repeat(inner_w.saturating_sub(msg.chars().count()));
+            queue!(
+                out,
+                crossterm::style::Print("\r\n"),
+                crossterm::style::Print("│".with(KELP_DIVIDER)),
+                crossterm::style::Print(msg.with(KELP_MUTED)),
+                crossterm::style::Print(pad),
+                crossterm::style::Print("│".with(KELP_DIVIDER))
+            )?;
+            rows_drawn += 1;
         } else {
             let start = if selected >= MAX_VISIBLE {
                 selected - MAX_VISIBLE + 1
@@ -492,37 +562,99 @@ fn render_interactive_prompt(
                 0
             };
             let end = (start + MAX_VISIBLE).min(matches.len());
+
             for (idx, cmd) in matches[start..end].iter().enumerate() {
                 let abs_idx = start + idx;
                 let is_sel = abs_idx == selected;
-                let marker = if is_sel { "❯" } else { " " };
-                let line = format!(
-                    "  {marker} {:<12}  {}",
-                    cmd.name,
-                    cmd.description(session.lang)
-                );
-                below_rows.push((is_sel, truncate_chars(&line, max_cols)));
+                let name_col = format!("{:<12}", cmd.name);
+                let desc_max = inner_w.saturating_sub(18);
+                let desc_col = truncate_chars(cmd.description(session.lang), desc_max);
+                let used = 4 + 12 + 2 + desc_col.chars().count();
+                let trail = " ".repeat(inner_w.saturating_sub(used));
+
+                queue!(
+                    out,
+                    crossterm::style::Print("\r\n"),
+                    crossterm::style::Print("│".with(KELP_DIVIDER))
+                )?;
+                if is_sel {
+                    queue!(
+                        out,
+                        crossterm::style::Print(" ❯  ".with(KELP_CYAN).bold().on(KELP_SEL_BG)),
+                        crossterm::style::Print(name_col.with(KELP_CYAN).bold().on(KELP_SEL_BG)),
+                        crossterm::style::Print("  ".on(KELP_SEL_BG)),
+                        crossterm::style::Print(desc_col.white().on(KELP_SEL_BG)),
+                        crossterm::style::Print(trail.on(KELP_SEL_BG))
+                    )?;
+                } else {
+                    queue!(
+                        out,
+                        crossterm::style::Print("    "),
+                        crossterm::style::Print(name_col.with(Color::AnsiValue(250))),
+                        crossterm::style::Print("  "),
+                        crossterm::style::Print(desc_col.with(KELP_MUTED)),
+                        crossterm::style::Print(trail)
+                    )?;
+                }
+                queue!(out, crossterm::style::Print("│".with(KELP_DIVIDER)))?;
+                rows_drawn += 1;
             }
-            if matches.len() > MAX_VISIBLE {
-                let footer = match session.lang {
+
+            let footer_text = if matches.len() > MAX_VISIBLE {
+                match session.lang {
                     Lang::En => format!(
-                        "    … {} commands total (↑/↓ scroll, Tab complete)",
+                        "  ↑/↓ scroll ({}/{})  ·  Tab complete  ·  Enter run  ·  /lang en|tr",
+                        selected + 1,
                         matches.len()
                     ),
                     Lang::Tr => format!(
-                        "    … toplam {} komut (↑/↓ ile kaydır, Tab ile tamamla)",
+                        "  ↑/↓ kaydır ({}/{})  ·  Tab tamamla  ·  Enter çalıştır  ·  /lang en|tr",
+                        selected + 1,
                         matches.len()
                     ),
-                };
-                below_rows.push((false, truncate_chars(&footer, max_cols)));
-            }
+                }
+            } else {
+                session
+                    .lang
+                    .pick(
+                        "  ↑/↓ navigate  ·  Tab complete  ·  Enter run  ·  /lang en|tr",
+                        "  ↑/↓ seç  ·  Tab tamamla  ·  Enter çalıştır  ·  /lang en|tr",
+                    )
+                    .to_string()
+            };
+            let footer_trunc = truncate_chars(&footer_text, inner_w);
+            let footer_pad = " ".repeat(inner_w.saturating_sub(footer_trunc.chars().count()));
+            queue!(
+                out,
+                crossterm::style::Print("\r\n"),
+                crossterm::style::Print("│".with(KELP_DIVIDER)),
+                crossterm::style::Print(footer_trunc.with(KELP_DIM)),
+                crossterm::style::Print(footer_pad),
+                crossterm::style::Print("│".with(KELP_DIVIDER))
+            )?;
+            rows_drawn += 1;
         }
+
+        queue!(
+            out,
+            crossterm::style::Print("\r\n"),
+            crossterm::style::Print(bot_border.with(KELP_DIVIDER))
+        )?;
+        rows_drawn += 1;
     } else if buf.is_empty() {
-        let empty_hint = session.lang.pick(
-            "  Type / for command menu · ↑/↓ history · Tab complete · /exit to quit",
-            "  / yazarak komut menüsünü aç · ↑/↓ geçmiş · Tab tamamla · /exit çıkış",
+        let empty_hint = truncate_chars(
+            session.lang.pick(
+                "  / commands  ·  ↑/↓ history  ·  Tab complete  ·  /lang en|tr  ·  /exit",
+                "  / komutlar  ·  ↑/↓ geçmiş  ·  Tab tamamla  ·  /lang en|tr  ·  /exit",
+            ),
+            max_cols,
         );
-        below_rows.push((false, truncate_chars(empty_hint, max_cols)));
+        queue!(
+            out,
+            crossterm::style::Print("\r\n"),
+            crossterm::style::Print(empty_hint.with(KELP_DIM))
+        )?;
+        rows_drawn += 1;
     } else {
         let first = buf.split_whitespace().next().unwrap_or("");
         let arg_hints = arg_completions(buf, zones, releases);
@@ -536,26 +668,21 @@ fn render_interactive_prompt(
             session
                 .lang
                 .pick(
-                    "  Press Enter to run · Esc to clear",
-                    "  Enter ile çalıştır · Esc ile temizle",
+                    "  Press Enter to run  ·  Esc to clear",
+                    "  Enter ile çalıştır  ·  Esc ile temizle",
                 )
                 .to_string()
         };
-        below_rows.push((false, truncate_chars(&hint_line, max_cols)));
+        queue!(
+            out,
+            crossterm::style::Print("\r\n"),
+            crossterm::style::Print(truncate_chars(&hint_line, max_cols).with(KELP_DIM))
+        )?;
+        rows_drawn += 1;
     }
 
-    queue!(out, terminal::Clear(ClearType::FromCursorDown))?;
-    for (is_sel, line) in &below_rows {
-        queue!(out, crossterm::style::Print("\r\n"))?;
-        if *is_sel {
-            queue!(out, crossterm::style::Print(line.as_str().bold().cyan()))?;
-        } else {
-            queue!(out, crossterm::style::Print(line.as_str().dark_grey()))?;
-        }
-    }
-
-    if !below_rows.is_empty() {
-        queue!(out, cursor::MoveUp(below_rows.len() as u16))?;
+    if rows_drawn > 0 {
+        queue!(out, cursor::MoveUp(rows_drawn))?;
     }
     let target_col = (prefix_len + cursor_idx).min(max_cols) as u16;
     queue!(out, cursor::MoveToColumn(target_col))?;
@@ -573,8 +700,8 @@ fn byte_index_for_char(s: &str, char_idx: usize) -> usize {
 fn read_prompt_tty(session: &SessionContext, history: &[String]) -> Result<PromptOutcome> {
     let mut out = io::stdout();
     let (cols, _) = terminal::size().unwrap_or((80, 24));
-    let divider = "─".repeat(usize::from(cols).min(88));
-    println!("{}", divider.dark_grey());
+    let divider = "─".repeat(usize::from(cols).min(76));
+    println!("{}", divider.with(KELP_DIVIDER));
 
     let _raw = RawModeGuard::enter()?;
     let (zones, releases) = known_zones_and_releases(session);

@@ -1,16 +1,17 @@
 use anyhow::{Context, Result};
 use clap::ValueEnum;
-use crossterm::style::Stylize;
+use crossterm::style::{Color, Stylize};
 use kelp_core::config::{Defaults, KelpConfig, ReleaseEntry, ReleaseOverride};
 use kelp_core::habitat::{resolve_zone_namespace_pairs, resolve_zones};
 use kelp_core::overlay::{Transformers, apply_transformers, deep_merge};
 use kelp_core::status::ReleaseStatus;
 use serde::Deserialize;
 use serde_yaml::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -85,19 +86,21 @@ fn effective_defaults(cfg: &KelpConfig, cli_context: Option<&str>) -> Defaults {
 }
 
 fn format_status_cell(status: &str, width: usize, color: bool) -> String {
-    let padded = format!("{status:<width$}");
+    let text = format!("● {status}");
+    let pad_len = width.saturating_sub(text.chars().count());
+    let padded = format!("{text}{}", " ".repeat(pad_len));
     if !color {
         return padded;
     }
     match status {
-        "deployed" => padded.green().bold().to_string(),
+        "deployed" => padded.with(Color::AnsiValue(77)).bold().to_string(),
         "failed" => padded.red().bold().to_string(),
-        s if s.starts_with("pending") || s == "uninstalling" => padded.yellow().to_string(),
-        _ => padded.dark_grey().to_string(),
+        s if s.starts_with("pending") || s == "uninstalling" => padded.yellow().bold().to_string(),
+        _ => padded.with(Color::AnsiValue(245)).to_string(),
     }
 }
 
-pub fn print_status_table(statuses: &[ReleaseStatus], lang: Lang) {
+pub fn print_status_table(statuses: &[ReleaseStatus], elapsed_ms: Option<u128>, lang: Lang) {
     if statuses.is_empty() {
         println!(
             "{}",
@@ -115,7 +118,7 @@ pub fn print_status_table(statuses: &[ReleaseStatus], lang: Lang) {
         "NAMESPACE",
         "RELEASE",
         "CHART",
-        "REVISION",
+        "REV",
         "STATUS",
         "APP VERSION",
     ];
@@ -127,7 +130,7 @@ pub fn print_status_table(statuses: &[ReleaseStatus], lang: Lang) {
         widths[2] = widths[2].max(s.release.len());
         widths[3] = widths[3].max(s.chart.len());
         widths[4] = widths[4].max(s.revision.len());
-        widths[5] = widths[5].max(s.status.len());
+        widths[5] = widths[5].max(s.status.chars().count() + 2);
         widths[6] = widths[6].max(s.app_version.len());
     }
 
@@ -148,38 +151,68 @@ pub fn print_status_table(statuses: &[ReleaseStatus], lang: Lang) {
         w5 = widths[5],
         w6 = widths[6],
     );
-    let sep_line = widths
-        .iter()
-        .map(|w| "─".repeat(*w))
-        .collect::<Vec<_>>()
-        .join("  ");
+    let total_width = widths.iter().sum::<usize>() + (widths.len() - 1) * 2;
+    let sep_line = "─".repeat(total_width);
 
     if color {
-        println!("{}", header_line.bold().cyan());
-        println!("{}", sep_line.dark_grey());
+        println!("{}", header_line.with(Color::AnsiValue(80)).bold());
+        println!("{}", sep_line.with(Color::AnsiValue(238)));
     } else {
         println!("{header_line}");
         println!("{sep_line}");
     }
 
+    let mut unique_ns = BTreeSet::new();
     for s in statuses {
+        unique_ns.insert(s.namespace.as_str());
         let status_cell = format_status_cell(&s.status, widths[5], color);
-        println!(
-            "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {:<w4$}  {}  {:<w6$}",
-            s.zone,
-            s.namespace,
-            s.release,
-            s.chart,
-            s.revision,
-            status_cell,
-            s.app_version,
-            w0 = widths[0],
-            w1 = widths[1],
-            w2 = widths[2],
-            w3 = widths[3],
-            w4 = widths[4],
-            w6 = widths[6],
-        );
+        if color {
+            let zone = format!("{:<w$}", s.zone, w = widths[0]).with(Color::AnsiValue(245));
+            let ns = format!("{:<w$}", s.namespace, w = widths[1]).white();
+            let rel = format!("{:<w$}", s.release, w = widths[2]).white();
+            let chart = format!("{:<w$}", s.chart, w = widths[3]).with(Color::AnsiValue(245));
+            let rev = format!("{:<w$}", s.revision, w = widths[4]).with(Color::AnsiValue(245));
+            let app = format!("{:<w$}", s.app_version, w = widths[6]).with(Color::AnsiValue(245));
+            println!("{zone}  {ns}  {rel}  {chart}  {rev}  {status_cell}  {app}");
+        } else {
+            println!(
+                "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {:<w4$}  {}  {:<w6$}",
+                s.zone,
+                s.namespace,
+                s.release,
+                s.chart,
+                s.revision,
+                status_cell,
+                s.app_version,
+                w0 = widths[0],
+                w1 = widths[1],
+                w2 = widths[2],
+                w3 = widths[3],
+                w4 = widths[4],
+                w6 = widths[6],
+            );
+        }
+    }
+
+    let timing = elapsed_ms
+        .map(|ms| format!(" in {:.2}s", ms as f64 / 1000.0))
+        .unwrap_or_default();
+    let footer = match lang {
+        Lang::En => format!(
+            "✓ {} release(s) across {} namespace(s){timing}",
+            statuses.len(),
+            unique_ns.len()
+        ),
+        Lang::Tr => format!(
+            "✓ {} namespace içinde {} release{timing}",
+            unique_ns.len(),
+            statuses.len()
+        ),
+    };
+    if color {
+        println!("\n{}", footer.with(Color::AnsiValue(243)));
+    } else {
+        println!("\n{footer}");
     }
 }
 
@@ -419,10 +452,11 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
 }
 
 pub async fn cmd_status(session: &SessionContext, target: Option<String>) -> Result<()> {
+    let start = Instant::now();
     let cfg = load_config(&session.config, session.lang)?;
     let statuses =
         kelp_core::status::get_status(&cfg, target.as_deref(), session.context.as_deref()).await?;
-    print_status_table(&statuses, session.lang);
+    print_status_table(&statuses, Some(start.elapsed().as_millis()), session.lang);
     Ok(())
 }
 
