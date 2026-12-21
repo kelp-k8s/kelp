@@ -6,6 +6,7 @@ Kelp is a fast, lightweight CLI written in Rust for managing Helm releases and K
 
 ## Features
 
+- **Interactive Slash-Command Shell** — Run bare `kelp` to launch a Claude Code–style interactive terminal session with a live `/` command menu, `↑`/`↓` navigation, `Tab` autocompletion for zones/releases, command history, and persistent session state (`/context`, `/dry-run`, `/config`).
 - **Parallel Helm Upgrades & Rollbacks** — Roll out or roll back Helm releases across dozens of namespaces concurrently with configurable concurrency, atomic rollbacks, timeouts, and per-zone overrides.
 - **Live Manifest Diffs** — Preview unified diffs between live cluster manifests and newly rendered Helm charts across all targeted namespaces before upgrading (`kelp diff`).
 - **Automatic Cluster Discovery** — Scan an existing cluster's namespaces and Helm releases to bootstrap a ready-to-edit `kelp.yaml` automatically (`kelp init`).
@@ -39,6 +40,26 @@ cargo build --release
 ```
 
 The compiled binary will be available at `target/release/kelp`.
+
+## Interactive Mode
+
+Run `kelp` without a subcommand to enter the interactive shell:
+
+```bash
+kelp
+```
+
+Inside the interactive shell:
+- Type `/` to open the live filterable slash-command palette (`↑`/`↓` to select, `Tab` to autocomplete commands, habitat zones, and release names, `Enter` to run).
+- Use session commands to inspect or switch state without retyping flags:
+  - `/status [zone]`, `/diff [zone]`, `/upgrade [zone]`, `/rollback [zone]`, `/build [...]`, `/init`
+  - `/habitats` and `/releases` — inspect your `kelp.yaml` configuration
+  - `/context [name|clear]` — switch or reset the active kubeconfig context
+  - `/dry-run [on|off]` — toggle session-wide dry-run mode
+  - `/config [path|reload]` — reload or switch the active `kelp.yaml`
+  - `/clear`, `/help`, `/exit`
+
+All one-shot CLI commands below continue to work non-interactively for scripts and CI pipelines.
 
 ## Quick Start
 
