@@ -5,7 +5,7 @@ All notable changes to **Kelp** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-22
 
 ### Added
 - **`kelp validate` (`/validate`)**: Offline validator checking `apiVersion`, `kind`, habitat zone references, override targets, duplicate releases, and `values` file existence.
@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`kelp upgrade`**: Concurrent `helm upgrade --install` runner with `--dry-run`, atomic rollbacks, timeouts, and per-zone overrides.
 - Cross-platform release builds for macOS (ARM64 & Intel) and Linux (AMD64 & ARM64) distributed via `kelp-k8s/homebrew-tap`.
 
+[0.5.0]: https://github.com/kelp-k8s/kelp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/kelp-k8s/kelp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/kelp-k8s/kelp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kelp-k8s/kelp/compare/v0.2.0...v0.3.0
