@@ -3,15 +3,18 @@ use clap::ValueEnum;
 use crossterm::style::{Color, Stylize};
 use kelp_core::config::{Defaults, KelpConfig, ReleaseEntry, ReleaseOverride};
 use kelp_core::habitat::{resolve_zone_namespace_pairs, resolve_zones};
+use kelp_core::history::ReleaseHistoryEntry;
 use kelp_core::overlay::{Transformers, apply_transformers, deep_merge};
 use kelp_core::status::ReleaseStatus;
 use serde::Deserialize;
 use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -37,11 +40,20 @@ impl Lang {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum OutputFormat {
+    #[default]
+    Table,
+    Json,
+    Yaml,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionContext {
     pub config: PathBuf,
     pub context: Option<String>,
     pub dry_run: bool,
+    pub yes: bool,
     pub lang: Lang,
 }
 
@@ -57,6 +69,106 @@ pub struct BuildArgs {
 
 fn use_color() -> bool {
     io::stdout().is_terminal()
+}
+
+struct Spinner {
+    stop: Arc<AtomicBool>,
+    handle: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Spinner {
+    fn start(message: String) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        if !io::stderr().is_terminal() {
+            return Self { stop, handle: None };
+        }
+        let stop_flag = stop.clone();
+        let handle = tokio::spawn(async move {
+            const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            let mut idx = 0usize;
+            while !stop_flag.load(Ordering::Relaxed) {
+                let frame = FRAMES[idx % FRAMES.len()];
+                eprint!(
+                    "\r\x1b[2K{} {}",
+                    frame.with(Color::AnsiValue(80)).bold(),
+                    message.as_str().with(Color::AnsiValue(245))
+                );
+                let _ = io::stderr().flush();
+                idx += 1;
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            eprint!("\r\x1b[2K");
+            let _ = io::stderr().flush();
+        });
+        Self {
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    async fn finish(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.await;
+        }
+    }
+}
+
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn confirm_mutation(
+    session: &SessionContext,
+    action_en: &str,
+    action_tr: &str,
+    release_name: &str,
+    zone_name: &str,
+    namespaces: &[String],
+) -> Result<bool> {
+    if session.dry_run || session.yes || !io::stdin().is_terminal() {
+        return Ok(true);
+    }
+
+    let preview = if namespaces.len() <= 5 {
+        namespaces.join(", ")
+    } else {
+        format!(
+            "{}, ... (+{} more)",
+            namespaces[..5].join(", "),
+            namespaces.len() - 5
+        )
+    };
+
+    let color = use_color();
+    let prompt = match session.lang {
+        Lang::En => format!(
+            "About to {action_en} '{release_name}' in zone '{zone_name}' across {} namespace(s) [{preview}]. Proceed? [y/N]: ",
+            namespaces.len()
+        ),
+        Lang::Tr => format!(
+            "'{zone_name}' bölgesinde {} namespace üzerinde '{release_name}' için {action_tr} uygulanacak [{preview}]. Devam edilsin mi? [y/N]: ",
+            namespaces.len()
+        ),
+    };
+
+    if color {
+        print!("{} {}", "!".yellow().bold(), prompt);
+    } else {
+        print!("! {prompt}");
+    }
+    io::stdout().flush()?;
+
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    let normalized = answer.trim().to_lowercase();
+    let ok = matches!(normalized.as_str(), "y" | "yes" | "e" | "evet");
+    if !ok {
+        println!("{}", session.lang.pick("Skipped.", "Atlandı."));
+    }
+    Ok(ok)
 }
 
 pub fn load_config(path: &Path, lang: Lang) -> Result<KelpConfig> {
@@ -216,6 +328,98 @@ pub fn print_status_table(statuses: &[ReleaseStatus], elapsed_ms: Option<u128>, 
     }
 }
 
+fn print_history_table(entries: &[ReleaseHistoryEntry], lang: Lang) {
+    if entries.is_empty() {
+        println!(
+            "{}",
+            lang.pick(
+                "No Helm release history found.",
+                "Helm release geçmişi bulunamadı."
+            )
+        );
+        return;
+    }
+
+    let color = use_color();
+    let headers = [
+        "ZONE",
+        "NAMESPACE",
+        "RELEASE",
+        "REV",
+        "STATUS",
+        "CHART",
+        "DESCRIPTION",
+    ];
+    let mut widths = headers.map(str::len);
+
+    for e in entries {
+        widths[0] = widths[0].max(e.zone.len());
+        widths[1] = widths[1].max(e.namespace.len());
+        widths[2] = widths[2].max(e.release.len());
+        widths[3] = widths[3].max(e.revision.to_string().len());
+        widths[4] = widths[4].max(e.status.chars().count() + 2);
+        widths[5] = widths[5].max(e.chart.len());
+        widths[6] = widths[6].max(e.description.len().min(36));
+    }
+
+    let header_line = format!(
+        "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {:<w4$}  {:<w5$}  {}",
+        headers[0],
+        headers[1],
+        headers[2],
+        headers[3],
+        headers[4],
+        headers[5],
+        headers[6],
+        w0 = widths[0],
+        w1 = widths[1],
+        w2 = widths[2],
+        w3 = widths[3],
+        w4 = widths[4],
+        w5 = widths[5],
+    );
+    let total_width = widths.iter().sum::<usize>() + (widths.len() - 1) * 2;
+    let sep_line = "─".repeat(total_width);
+
+    if color {
+        println!("{}", header_line.with(Color::AnsiValue(80)).bold());
+        println!("{}", sep_line.with(Color::AnsiValue(238)));
+    } else {
+        println!("{header_line}");
+        println!("{sep_line}");
+    }
+
+    for e in entries {
+        let status_cell = format_status_cell(&e.status, widths[4], color);
+        let rev_str = e.revision.to_string();
+        if color {
+            let zone = format!("{:<w$}", e.zone, w = widths[0]).with(Color::AnsiValue(245));
+            let ns = format!("{:<w$}", e.namespace, w = widths[1]).white();
+            let rel = format!("{:<w$}", e.release, w = widths[2]).white();
+            let rev = format!("{:<w$}", rev_str, w = widths[3]).with(Color::AnsiValue(80));
+            let chart = format!("{:<w$}", e.chart, w = widths[5]).with(Color::AnsiValue(245));
+            let desc = e.description.as_str().with(Color::AnsiValue(243));
+            println!("{zone}  {ns}  {rel}  {rev}  {status_cell}  {chart}  {desc}");
+        } else {
+            println!(
+                "{:<w0$}  {:<w1$}  {:<w2$}  {:<w3$}  {}  {:<w5$}  {}",
+                e.zone,
+                e.namespace,
+                e.release,
+                rev_str,
+                status_cell,
+                e.chart,
+                e.description,
+                w0 = widths[0],
+                w1 = widths[1],
+                w2 = widths[2],
+                w3 = widths[3],
+                w5 = widths[5],
+            );
+        }
+    }
+}
+
 fn print_colored_diff(diff_text: &str) {
     let color = use_color();
     if !color {
@@ -234,6 +438,72 @@ fn print_colored_diff(diff_text: &str) {
             println!("{}", line.red());
         } else {
             println!("{}", line.dark_grey());
+        }
+    }
+}
+
+pub fn cmd_validate(session: &SessionContext) -> Result<()> {
+    let cfg = load_config(&session.config, session.lang)?;
+    let base_dir = session
+        .config
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty());
+    let report = kelp_core::validate::validate_config(&cfg, base_dir);
+    let color = use_color();
+
+    for warning in &report.warnings {
+        if color {
+            println!("{} {}", "!".yellow().bold(), warning);
+        } else {
+            println!("! {warning}");
+        }
+    }
+
+    for err in &report.errors {
+        if color {
+            println!("{} {}", "✗".red().bold(), err);
+        } else {
+            println!("✗ {err}");
+        }
+    }
+
+    if report.is_valid() {
+        let msg = match session.lang {
+            Lang::En => format!(
+                "'{}' is valid ({} habitat(s), {} release(s), {} patch(es), {} warning(s)).",
+                session.config.display(),
+                cfg.habitat.len(),
+                cfg.releases.len(),
+                cfg.patches.len(),
+                report.warnings.len()
+            ),
+            Lang::Tr => format!(
+                "'{}' geçerli ({} habitat, {} release, {} patch, {} uyarı).",
+                session.config.display(),
+                cfg.habitat.len(),
+                cfg.releases.len(),
+                cfg.patches.len(),
+                report.warnings.len()
+            ),
+        };
+        if color {
+            println!("{} {}", "✓".with(Color::AnsiValue(77)).bold(), msg);
+        } else {
+            println!("✓ {msg}");
+        }
+        Ok(())
+    } else {
+        match session.lang {
+            Lang::En => anyhow::bail!(
+                "Validation failed with {} error(s) and {} warning(s).",
+                report.errors.len(),
+                report.warnings.len()
+            ),
+            Lang::Tr => anyhow::bail!(
+                "Doğrulama {} hata ve {} uyarı ile başarısız oldu.",
+                report.errors.len(),
+                report.warnings.len()
+            ),
         }
     }
 }
@@ -258,8 +528,8 @@ pub fn cmd_habitats(session: &SessionContext) -> Result<()> {
     );
     let sep = "─".repeat(86);
     if color {
-        println!("{}", header.bold().cyan());
-        println!("{}", sep.dark_grey());
+        println!("{}", header.with(Color::AnsiValue(80)).bold());
+        println!("{}", sep.with(Color::AnsiValue(238)));
     } else {
         println!("{header}");
         println!("{sep}");
@@ -315,8 +585,8 @@ pub fn cmd_releases(session: &SessionContext) -> Result<()> {
     );
     let sep = "─".repeat(92);
     if color {
-        println!("{}", header.bold().cyan());
-        println!("{}", sep.dark_grey());
+        println!("{}", header.with(Color::AnsiValue(80)).bold());
+        println!("{}", sep.with(Color::AnsiValue(238)));
     } else {
         println!("{header}");
         println!("{sep}");
@@ -354,15 +624,19 @@ pub async fn cmd_init(session: &SessionContext, include_system: bool, force: boo
         }
     }
 
-    println!(
-        "{}",
-        session.lang.pick(
-            "Scanning cluster (namespaces and Helm releases)...",
-            "Cluster taranıyor (namespace ve Helm release'ler)..."
-        )
+    let spinner = Spinner::start(
+        session
+            .lang
+            .pick(
+                "Scanning cluster (namespaces and Helm releases)...",
+                "Cluster taranıyor (namespace ve Helm release'ler)...",
+            )
+            .to_string(),
     );
     let cfg =
         kelp_core::discovery::discover_cluster(session.context.clone(), include_system).await?;
+    spinner.finish().await;
+
     let yaml = serde_yaml::to_string(&cfg)?;
     fs::write(&session.config, yaml)?;
     match session.lang {
@@ -401,6 +675,32 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
                 continue;
             }
 
+            if !confirm_mutation(
+                session,
+                "upgrade",
+                "güncelleme",
+                &release.name,
+                &zone_name,
+                &namespaces,
+            )? {
+                continue;
+            }
+
+            let spinner = Spinner::start(match session.lang {
+                Lang::En => format!(
+                    "Upgrading '{}' across {} namespace(s) in '{}'...",
+                    release.name,
+                    namespaces.len(),
+                    zone_name
+                ),
+                Lang::Tr => format!(
+                    "'{}' bölgesinde {} namespace için '{}' güncelleniyor...",
+                    zone_name,
+                    namespaces.len(),
+                    release.name
+                ),
+            });
+
             let ovr = release.overrides.get(&zone_name);
             let report = kelp_core::runner::upgrade_bulk(
                 release,
@@ -410,11 +710,12 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
                 session.dry_run,
             )
             .await?;
+            spinner.finish().await;
 
             for r in &report.results {
                 if r.success {
                     let mark = if color {
-                        "✓".green().bold().to_string()
+                        "✓".with(Color::AnsiValue(77)).bold().to_string()
                     } else {
                         "✓".to_string()
                     };
@@ -451,12 +752,111 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
     Ok(())
 }
 
-pub async fn cmd_status(session: &SessionContext, target: Option<String>) -> Result<()> {
+pub async fn cmd_status(
+    session: &SessionContext,
+    target: Option<String>,
+    output: OutputFormat,
+) -> Result<()> {
     let start = Instant::now();
     let cfg = load_config(&session.config, session.lang)?;
+    let spinner = if output == OutputFormat::Table {
+        Some(Spinner::start(
+            session
+                .lang
+                .pick(
+                    "Fetching Helm release status...",
+                    "Helm release durumları alınıyor...",
+                )
+                .to_string(),
+        ))
+    } else {
+        None
+    };
+
     let statuses =
         kelp_core::status::get_status(&cfg, target.as_deref(), session.context.as_deref()).await?;
-    print_status_table(&statuses, Some(start.elapsed().as_millis()), session.lang);
+    if let Some(sp) = spinner {
+        sp.finish().await;
+    }
+
+    match output {
+        OutputFormat::Table => {
+            print_status_table(&statuses, Some(start.elapsed().as_millis()), session.lang);
+        }
+        OutputFormat::Json => {
+            println!("{}", serde_json::to_string_pretty(&statuses)?);
+        }
+        OutputFormat::Yaml => {
+            print!("{}", serde_yaml::to_string(&statuses)?);
+        }
+    }
+    Ok(())
+}
+
+pub async fn cmd_history(
+    session: &SessionContext,
+    target: Option<String>,
+    release_filter: Option<String>,
+    max_revisions: usize,
+    output: OutputFormat,
+) -> Result<()> {
+    let cfg = load_config(&session.config, session.lang)?;
+    let defaults = effective_defaults(&cfg, session.context.as_deref());
+    let spinner = if output == OutputFormat::Table {
+        Some(Spinner::start(
+            session
+                .lang
+                .pick(
+                    "Fetching Helm release history...",
+                    "Helm release geçmişi alınıyor...",
+                )
+                .to_string(),
+        ))
+    } else {
+        None
+    };
+
+    let mut all_entries = Vec::new();
+    for release in &cfg.releases {
+        if let Some(ref filter) = release_filter
+            && filter != &release.name
+        {
+            continue;
+        }
+        let resolved = resolve_zones(
+            &cfg,
+            Some(&release.target),
+            target.as_deref(),
+            session.context.as_deref(),
+        )
+        .await?;
+
+        for (zone_name, namespaces) in resolved {
+            if namespaces.is_empty() {
+                continue;
+            }
+            let entries = kelp_core::history::get_history_bulk(
+                release,
+                &zone_name,
+                &namespaces,
+                &defaults,
+                max_revisions,
+            )
+            .await?;
+            all_entries.extend(entries);
+        }
+    }
+
+    if let Some(sp) = spinner {
+        sp.finish().await;
+    }
+
+    match output {
+        OutputFormat::Table => print_history_table(&all_entries, session.lang),
+        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&all_entries)?),
+        OutputFormat::Yaml => print!("{}", serde_yaml::to_string(&all_entries)?),
+    }
+
     Ok(())
 }
 
@@ -465,7 +865,7 @@ pub async fn cmd_diff(
     target: Option<String>,
     release_filter: Option<String>,
     context_lines: usize,
-) -> Result<()> {
+) -> Result<bool> {
     let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
@@ -491,6 +891,21 @@ pub async fn cmd_diff(
                 continue;
             }
 
+            let spinner = Spinner::start(match session.lang {
+                Lang::En => format!(
+                    "Computing diff for '{}' across {} namespace(s) in '{}'...",
+                    release.name,
+                    namespaces.len(),
+                    zone_name
+                ),
+                Lang::Tr => format!(
+                    "'{}' bölgesinde {} namespace için '{}' farkı hesaplanıyor...",
+                    zone_name,
+                    namespaces.len(),
+                    release.name
+                ),
+            });
+
             let ovr = release.overrides.get(&zone_name);
             let results = kelp_core::diff::diff_bulk(
                 release,
@@ -501,6 +916,7 @@ pub async fn cmd_diff(
                 context_lines,
             )
             .await?;
+            spinner.finish().await;
 
             for item in results {
                 if let Some(err) = item.error {
@@ -556,7 +972,7 @@ pub async fn cmd_diff(
         );
     }
 
-    Ok(())
+    Ok(any_diff)
 }
 
 pub async fn cmd_rollback(
@@ -589,6 +1005,32 @@ pub async fn cmd_rollback(
                 continue;
             }
 
+            if !confirm_mutation(
+                session,
+                "roll back",
+                "geri alma (rollback)",
+                &release.name,
+                &zone_name,
+                &namespaces,
+            )? {
+                continue;
+            }
+
+            let spinner = Spinner::start(match session.lang {
+                Lang::En => format!(
+                    "Rolling back '{}' across {} namespace(s) in '{}'...",
+                    release.name,
+                    namespaces.len(),
+                    zone_name
+                ),
+                Lang::Tr => format!(
+                    "'{}' bölgesinde {} namespace için '{}' geri alınıyor...",
+                    zone_name,
+                    namespaces.len(),
+                    release.name
+                ),
+            });
+
             let report = kelp_core::runner::rollback_bulk(
                 release,
                 &namespaces,
@@ -597,11 +1039,12 @@ pub async fn cmd_rollback(
                 session.dry_run,
             )
             .await?;
+            spinner.finish().await;
 
             for r in &report.results {
                 if r.success {
                     let mark = if color {
-                        "↩".cyan().bold().to_string()
+                        "↩".with(Color::AnsiValue(80)).bold().to_string()
                     } else {
                         "↩".to_string()
                     };
@@ -629,6 +1072,106 @@ pub async fn cmd_rollback(
                 ),
                 Lang::Tr => println!(
                     "Rollback Özeti ({} / {}): {} başarılı, {} başarısız (toplam {}).",
+                    release.name, zone_name, report.succeeded, report.failed, report.total
+                ),
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub async fn cmd_uninstall(
+    session: &SessionContext,
+    target: Option<String>,
+    release_filter: Option<String>,
+) -> Result<()> {
+    let cfg = load_config(&session.config, session.lang)?;
+    let defaults = effective_defaults(&cfg, session.context.as_deref());
+    let color = use_color();
+
+    for release in &cfg.releases {
+        if let Some(ref filter) = release_filter
+            && filter != &release.name
+        {
+            continue;
+        }
+
+        let resolved = resolve_zones(
+            &cfg,
+            Some(&release.target),
+            target.as_deref(),
+            session.context.as_deref(),
+        )
+        .await?;
+
+        for (zone_name, namespaces) in resolved {
+            if namespaces.is_empty() {
+                continue;
+            }
+
+            if !confirm_mutation(
+                session,
+                "uninstall",
+                "kaldırma (uninstall)",
+                &release.name,
+                &zone_name,
+                &namespaces,
+            )? {
+                continue;
+            }
+
+            let spinner = Spinner::start(match session.lang {
+                Lang::En => format!(
+                    "Uninstalling '{}' across {} namespace(s) in '{}'...",
+                    release.name,
+                    namespaces.len(),
+                    zone_name
+                ),
+                Lang::Tr => format!(
+                    "'{}' bölgesinde {} namespace için '{}' kaldırılıyor...",
+                    zone_name,
+                    namespaces.len(),
+                    release.name
+                ),
+            });
+
+            let report =
+                kelp_core::runner::uninstall_bulk(release, &namespaces, &defaults, session.dry_run)
+                    .await?;
+            spinner.finish().await;
+
+            for r in &report.results {
+                if r.success {
+                    let mark = if color {
+                        "✓".with(Color::AnsiValue(77)).bold().to_string()
+                    } else {
+                        "✓".to_string()
+                    };
+                    println!("{mark} {:<20} ({} ms)", r.namespace, r.duration_ms);
+                } else {
+                    let mark = if color {
+                        "✗".red().bold().to_string()
+                    } else {
+                        "✗".to_string()
+                    };
+                    println!(
+                        "{mark} {:<20} ({} ms) - {}",
+                        r.namespace,
+                        r.duration_ms,
+                        r.error.as_deref().unwrap_or_else(|| session
+                            .lang
+                            .pick("unknown error", "bilinmeyen hata"))
+                    );
+                }
+            }
+            match session.lang {
+                Lang::En => println!(
+                    "Uninstall summary ({} / {}): {} succeeded, {} failed (total {}).",
+                    release.name, zone_name, report.succeeded, report.failed, report.total
+                ),
+                Lang::Tr => println!(
+                    "Kaldırma Özeti ({} / {}): {} başarılı, {} başarısız (toplam {}).",
                     release.name, zone_name, report.succeeded, report.failed, report.total
                 ),
             }

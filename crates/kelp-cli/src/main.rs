@@ -2,11 +2,13 @@ mod commands;
 mod repl;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use commands::{
-    BuildArgs, Lang, SessionContext, cmd_build, cmd_diff, cmd_init, cmd_rollback, cmd_status,
-    cmd_upgrade,
+    BuildArgs, Lang, OutputFormat, SessionContext, cmd_build, cmd_diff, cmd_history, cmd_init,
+    cmd_rollback, cmd_status, cmd_uninstall, cmd_upgrade, cmd_validate,
 };
+use std::io;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -28,6 +30,10 @@ struct Cli {
     #[arg(long, global = true)]
     dry_run: bool,
 
+    /// Skip interactive confirmation prompts for cluster mutations
+    #[arg(short = 'y', long, global = true)]
+    yes: bool,
+
     /// Interface language (en default, tr supported)
     #[arg(long, global = true, value_enum, default_value_t = Lang::En)]
     lang: Lang,
@@ -47,17 +53,37 @@ enum Commands {
         #[arg(long)]
         force: bool,
     },
+    /// Validate kelp.yaml schema, habitat references, overrides, and values files
+    Validate,
     /// Upgrade Helm releases in parallel across targeted habitat zones
     Upgrade {
         /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
     },
-    /// Show Helm release status across habitat zones as a table
+    /// Show Helm release status across habitat zones
     Status {
         /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
+        /// Output format (table, json, yaml)
+        #[arg(short, long, value_enum, default_value_t = OutputFormat::Table)]
+        output: OutputFormat,
+    },
+    /// Show Helm revision history across targeted habitat zones
+    History {
+        /// Filter to a specific habitat zone
+        #[arg(short, long)]
+        target: Option<String>,
+        /// Filter to a specific release name
+        #[arg(short, long)]
+        release: Option<String>,
+        /// Maximum revisions to show per namespace
+        #[arg(long, default_value_t = 10)]
+        max: usize,
+        /// Output format (table, json, yaml)
+        #[arg(short, long, value_enum, default_value_t = OutputFormat::Table)]
+        output: OutputFormat,
     },
     /// Preview unified diff between live Helm manifests and rendered charts
     Diff {
@@ -70,6 +96,9 @@ enum Commands {
         /// Number of unchanged context lines around each diff hunk
         #[arg(long, default_value_t = 3)]
         context_lines: usize,
+        /// Exit with code 2 when manifest changes are detected (CI/GitOps friendly)
+        #[arg(long)]
+        exit_code: bool,
     },
     /// Roll back Helm releases across targeted habitat zones
     Rollback {
@@ -82,6 +111,15 @@ enum Commands {
         /// Target Helm revision number (omit to roll back to previous revision)
         #[arg(long)]
         revision: Option<u32>,
+    },
+    /// Uninstall Helm releases in parallel across targeted habitat zones
+    Uninstall {
+        /// Filter to a specific habitat zone
+        #[arg(short, long)]
+        target: Option<String>,
+        /// Filter to a specific release name
+        #[arg(short, long)]
+        release: Option<String>,
     },
     /// Render YAML manifests using deep_merge overlays and transformers
     Build {
@@ -104,6 +142,11 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Generate shell completion scripts (bash, zsh, fish, powershell, elvish)
+    Completions {
+        /// Target shell
+        shell: Shell,
+    },
 }
 
 #[tokio::main]
@@ -113,6 +156,7 @@ async fn main() -> Result<()> {
         config: cli.config,
         context: cli.context,
         dry_run: cli.dry_run,
+        yes: cli.yes,
         lang: cli.lang,
     };
 
@@ -122,18 +166,34 @@ async fn main() -> Result<()> {
             include_system,
             force,
         }) => cmd_init(&session, include_system, force).await?,
+        Some(Commands::Validate) => cmd_validate(&session)?,
         Some(Commands::Upgrade { target }) => cmd_upgrade(&session, target).await?,
-        Some(Commands::Status { target }) => cmd_status(&session, target).await?,
+        Some(Commands::Status { target, output }) => cmd_status(&session, target, output).await?,
+        Some(Commands::History {
+            target,
+            release,
+            max,
+            output,
+        }) => cmd_history(&session, target, release, max, output).await?,
         Some(Commands::Diff {
             target,
             release,
             context_lines,
-        }) => cmd_diff(&session, target, release, context_lines).await?,
+            exit_code,
+        }) => {
+            let has_diff = cmd_diff(&session, target, release, context_lines).await?;
+            if exit_code && has_diff {
+                std::process::exit(2);
+            }
+        }
         Some(Commands::Rollback {
             target,
             release,
             revision,
         }) => cmd_rollback(&session, target, release, revision).await?,
+        Some(Commands::Uninstall { target, release }) => {
+            cmd_uninstall(&session, target, release).await?
+        }
         Some(Commands::Build {
             base,
             patch,
@@ -154,6 +214,10 @@ async fn main() -> Result<()> {
                 },
             )
             .await?
+        }
+        Some(Commands::Completions { shell }) => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "kelp", &mut io::stdout());
         }
     }
 

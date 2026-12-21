@@ -1,6 +1,7 @@
 use crate::commands::{
-    BuildArgs, Lang, SessionContext, cmd_build, cmd_diff, cmd_habitats, cmd_init, cmd_releases,
-    cmd_rollback, cmd_status, cmd_upgrade, load_config,
+    BuildArgs, Lang, OutputFormat, SessionContext, cmd_build, cmd_diff, cmd_habitats, cmd_history,
+    cmd_init, cmd_releases, cmd_rollback, cmd_status, cmd_uninstall, cmd_upgrade, cmd_validate,
+    load_config,
 };
 use anyhow::Result;
 use crossterm::{
@@ -29,7 +30,7 @@ impl SlashCommand {
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/status",
-        usage: "/status [zone]",
+        usage: "/status [zone] [-o table|json|yaml]",
         desc_en: "Show Helm release status across habitat zones",
         desc_tr: "Habitat bölgelerindeki Helm release durumlarını tablo olarak göster",
     },
@@ -52,10 +53,28 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
         desc_tr: "Hedef release'leri önceki bir revizyona geri al",
     },
     SlashCommand {
+        name: "/history",
+        usage: "/history [zone] [--release <name>] [--max <n>] [-o table|json|yaml]",
+        desc_en: "Show Helm revision history across target zones",
+        desc_tr: "Hedef bölgelerdeki Helm revizyon geçmişini göster",
+    },
+    SlashCommand {
+        name: "/uninstall",
+        usage: "/uninstall [zone] [--release <name>]",
+        desc_en: "Uninstall Helm releases in parallel across target zones",
+        desc_tr: "Hedef bölgelerdeki Helm release'leri paralel kaldır",
+    },
+    SlashCommand {
         name: "/build",
         usage: "/build [--base <path>] [--patch <file>] [-t <zone>] [-o <file>]",
         desc_en: "Render YAML manifests with deep_merge overlays and transformers",
         desc_tr: "Overlay (deep_merge + transformers) uygulayarak YAML üret",
+    },
+    SlashCommand {
+        name: "/validate",
+        usage: "/validate",
+        desc_en: "Validate kelp.yaml references, overrides, and values files",
+        desc_tr: "kelp.yaml içindeki bölge, override ve values dosyalarını doğrula",
     },
     SlashCommand {
         name: "/init",
@@ -421,7 +440,12 @@ fn arg_completions(input: &str, zones: &[String], releases: &[String]) -> Vec<St
         ("/context", _) => vec!["clear".to_string()],
         ("/config", _) => vec!["reload".to_string()],
         (_, Some("--release" | "-r")) => releases.to_vec(),
-        ("/status" | "/diff" | "/upgrade" | "/rollback", _) => zones.to_vec(),
+        ("/status" | "/history", Some("-o" | "--output")) => {
+            vec!["table".to_string(), "json".to_string(), "yaml".to_string()]
+        }
+        ("/status" | "/diff" | "/upgrade" | "/rollback" | "/history" | "/uninstall", _) => {
+            zones.to_vec()
+        }
         ("/build", Some("--target" | "-t")) => zones.to_vec(),
         ("/build", _) => vec![
             "--base".to_string(),
@@ -911,6 +935,17 @@ struct CommandFilterArgs {
     release: Option<String>,
     revision: Option<u32>,
     context_lines: Option<usize>,
+    max_revisions: Option<usize>,
+    output: Option<OutputFormat>,
+}
+
+fn parse_output_format(raw: &str) -> Result<OutputFormat> {
+    match raw.to_lowercase().as_str() {
+        "table" => Ok(OutputFormat::Table),
+        "json" => Ok(OutputFormat::Json),
+        "yaml" | "yml" => Ok(OutputFormat::Yaml),
+        _ => anyhow::bail!("Invalid output format '{raw}'. Use 'table', 'json', or 'yaml'."),
+    }
 }
 
 fn parse_optional_target_and_flags(args: &[String]) -> Result<CommandFilterArgs> {
@@ -954,6 +989,23 @@ fn parse_optional_target_and_flags(args: &[String]) -> Result<CommandFilterArgs>
                     raw.parse::<usize>()
                         .map_err(|_| anyhow::anyhow!("Invalid number: '{raw}'"))?,
                 );
+            }
+            "--max" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("Missing numeric value for --max"))?;
+                parsed.max_revisions = Some(
+                    raw.parse::<usize>()
+                        .map_err(|_| anyhow::anyhow!("Invalid number: '{raw}'"))?,
+                );
+            }
+            "-o" | "--output" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("Missing format for --output"))?;
+                parsed.output = Some(parse_output_format(raw)?);
             }
             other if !other.starts_with('-') => {
                 if parsed.target.is_none() {
@@ -1181,9 +1233,21 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
             let force = rest.iter().any(|a| a == "--force");
             cmd_init(session, include_system, force).await?;
         }
+        "/validate" => cmd_validate(session)?,
         "/status" => {
             let parsed = parse_optional_target_and_flags(rest)?;
-            cmd_status(session, parsed.target).await?;
+            cmd_status(session, parsed.target, parsed.output.unwrap_or_default()).await?;
+        }
+        "/history" => {
+            let parsed = parse_optional_target_and_flags(rest)?;
+            cmd_history(
+                session,
+                parsed.target,
+                parsed.release,
+                parsed.max_revisions.unwrap_or(10),
+                parsed.output.unwrap_or_default(),
+            )
+            .await?;
         }
         "/upgrade" => {
             let parsed = parse_optional_target_and_flags(rest)?;
@@ -1191,7 +1255,7 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
         }
         "/diff" => {
             let parsed = parse_optional_target_and_flags(rest)?;
-            cmd_diff(
+            let _ = cmd_diff(
                 session,
                 parsed.target,
                 parsed.release,
@@ -1202,6 +1266,10 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
         "/rollback" => {
             let parsed = parse_optional_target_and_flags(rest)?;
             cmd_rollback(session, parsed.target, parsed.release, parsed.revision).await?;
+        }
+        "/uninstall" => {
+            let parsed = parse_optional_target_and_flags(rest)?;
+            cmd_uninstall(session, parsed.target, parsed.release).await?;
         }
         "/build" => {
             let build_args = parse_build_args(rest)?;

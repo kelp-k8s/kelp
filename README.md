@@ -15,8 +15,10 @@ Kelp is a fast, lightweight CLI written in Rust for managing Helm releases and K
 
 ## Features
 
-- **Interactive Slash-Command Shell** — Run bare `kelp` to launch a Claude Code–style interactive terminal session with a live `/` command menu, `↑`/`↓` navigation, `Tab` autocompletion for zones/releases, command history, and persistent session state (`/context`, `/dry-run`, `/config`).
-- **Parallel Helm Upgrades & Rollbacks** — Roll out or roll back Helm releases across dozens of namespaces concurrently with configurable concurrency, atomic rollbacks, timeouts, and per-zone overrides.
+- **Interactive Slash-Command Shell** — Run bare `kelp` to launch a Claude Code–style interactive terminal session with a boxed `/` command palette, `↑`/`↓` navigation, `Tab` autocompletion for zones/releases, command history, and persistent session state (`/context`, `/dry-run`, `/config`, `/lang`).
+- **Full Helm Lifecycle in Parallel** — Upgrade, diff, roll back, inspect history (`kelp history`), and uninstall (`kelp uninstall`) Helm releases concurrently with live spinners, interactive confirmation prompts (`-y/--yes` for CI), atomic rollbacks, and per-zone overrides.
+- **CI/CD & GitOps Ready** — Validate configs offline (`kelp validate`), export structured status/history (`-o json|yaml`), and use `kelp diff --exit-code` (returns exit code `2` on drift).
+- **Shell Completions** — Built-in `kelp completions <bash|zsh|fish|powershell|elvish>` (installed automatically by Homebrew).
 - **Live Manifest Diffs** — Preview unified diffs between live cluster manifests and newly rendered Helm charts across all targeted namespaces before upgrading (`kelp diff`).
 - **Automatic Cluster Discovery** — Scan an existing cluster's namespaces and Helm releases to bootstrap a ready-to-edit `kelp.yaml` automatically (`kelp init`).
 - **Habitat-Based Targeting** — Organize namespaces into logical zones (`prod`, `staging`, `tenants`, etc.) using explicit `names`, dynamic Kubernetes `labels` selectors, and `exclude` lists.
@@ -61,7 +63,7 @@ kelp
 Inside the interactive shell:
 - Type `/` to open the live filterable slash-command palette (`↑`/`↓` to select, `Tab` to autocomplete commands, habitat zones, and release names, `Enter` to run).
 - Use session commands to inspect or switch state without retyping flags:
-  - `/status [zone]`, `/diff [zone]`, `/upgrade [zone]`, `/rollback [zone]`, `/build [...]`, `/init`
+  - `/status [zone]`, `/diff [zone]`, `/upgrade [zone]`, `/rollback [zone]`, `/history [zone]`, `/uninstall [zone]`, `/build [...]`, `/validate`, `/init`
   - `/habitats` and `/releases` — inspect your `kelp.yaml` configuration
   - `/context [name|clear]` — switch or reset the active kubeconfig context
   - `/dry-run [on|off]` — toggle session-wide dry-run mode
@@ -159,6 +161,7 @@ These flags can be passed before or after any subcommand:
 | `-f, --config <CONFIG>` | Path to the Kelp configuration file | `kelp.yaml` |
 | `-c, --context <CONTEXT>` | Override the Kubernetes kubeconfig context | Config `defaults.context` / active context |
 | `--dry-run` | Simulate actions without applying cluster changes | `false` |
+| `-y, --yes` | Skip interactive confirmation prompts for cluster mutations | `false` |
 | `--lang <LANG>` | Interface language (`en` or `tr`) | `en` |
 | `-h, --help` | Print help information | — |
 | `-V, --version` | Print version information | — |
@@ -176,22 +179,39 @@ kelp init [--include-system] [--force]
 - `--include-system` — Include system namespaces (`kube-system`, `kube-public`, `kube-node-lease`).
 - `--force` — Overwrite an existing `kelp.yaml` file.
 
-#### `kelp status`
+#### `kelp validate`
 
-Display a tabular overview of Helm releases matching your configured habitat zones (`ZONE`, `NAMESPACE`, `RELEASE`, `CHART`, `REVISION`, `STATUS`, `APP VERSION`).
+Validate `kelp.yaml` offline (checks `apiVersion`, `kind`, habitat zone references, override targets, and `values` file paths).
 
 ```bash
-kelp status [-t, --target <ZONE>]
+kelp validate
+```
+
+#### `kelp status`
+
+Display Helm releases matching your configured habitat zones (`table`, `json`, or `yaml`).
+
+```bash
+kelp status [-t, --target <ZONE>] [-o, --output <table|json|yaml>]
 ```
 
 - `-t, --target <ZONE>` — Filter output to a specific habitat zone.
+- `-o, --output <FORMAT>` — Output format: `table` (default), `json`, or `yaml`.
+
+#### `kelp history`
+
+Show Helm revision history across targeted habitat zones.
+
+```bash
+kelp history [-t, --target <ZONE>] [-r, --release <RELEASE>] [--max <N>] [-o, --output <table|json|yaml>]
+```
 
 #### `kelp upgrade`
 
-Run `helm upgrade --install` in parallel across all namespaces in the target habitat zones.
+Run `helm upgrade --install` in parallel across all namespaces in the target habitat zones (prompts for confirmation in interactive terminals unless `--yes` or `--dry-run` is passed).
 
 ```bash
-kelp upgrade [-t, --target <ZONE>]
+kelp upgrade [-t, --target <ZONE>] [-y, --yes]
 ```
 
 - `-t, --target <ZONE>` — Upgrade releases only for a specific habitat zone (applying matching `overrides`).
@@ -201,24 +221,41 @@ kelp upgrade [-t, --target <ZONE>]
 Compare currently deployed Helm manifests (`helm get manifest`) against freshly rendered templates (`helm template`) in parallel across targeted namespaces.
 
 ```bash
-kelp diff [-t, --target <ZONE>] [-r, --release <RELEASE>] [--context-lines <N>]
+kelp diff [-t, --target <ZONE>] [-r, --release <RELEASE>] [--context-lines <N>] [--exit-code]
 ```
 
 - `-t, --target <ZONE>` — Diff releases only for a specific habitat zone.
 - `-r, --release <RELEASE>` — Limit diff to a specific release name.
 - `--context-lines <N>` — Number of unchanged context lines around each diff hunk (default: `3`).
+- `--exit-code` — Exit with status code `2` if manifest differences are detected (useful in CI/GitOps pipelines).
 
 #### `kelp rollback`
 
 Roll back Helm releases in parallel across targeted habitat zones to a previous revision.
 
 ```bash
-kelp rollback [-t, --target <ZONE>] [-r, --release <RELEASE>] [--revision <REV>]
+kelp rollback [-t, --target <ZONE>] [-r, --release <RELEASE>] [--revision <REV>] [-y, --yes]
 ```
 
 - `-t, --target <ZONE>` — Roll back releases only for a specific habitat zone.
 - `-r, --release <RELEASE>` — Limit rollback to a specific release name.
 - `--revision <REV>` — Target Helm revision number (omitting it rolls back to the previous revision).
+
+#### `kelp uninstall`
+
+Uninstall Helm releases in parallel across targeted habitat zones.
+
+```bash
+kelp uninstall [-t, --target <ZONE>] [-r, --release <RELEASE>] [-y, --yes]
+```
+
+#### `kelp completions`
+
+Generate shell completion scripts for `bash`, `zsh`, `fish`, `powershell`, or `elvish`.
+
+```bash
+kelp completions zsh > ~/.zfunc/_kelp
+```
 
 #### `kelp build`
 

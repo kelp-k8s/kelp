@@ -15,7 +15,7 @@ env:
 jobs:
   build-macos:
     name: Build (macOS arm64 + amd64)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - uses: actions/checkout@v7
@@ -179,6 +179,7 @@ jobs:
 
             def install
               bin.install "kelp"
+              generate_completions_from_executable(bin/"kelp", "completions")
             end
 
             test do

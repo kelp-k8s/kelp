@@ -11,8 +11,10 @@ path = "src/main.rs"
 kelp-core = { path = "../kelp-core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 crossterm = "0.28"
 serde = "1"
+serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 serde_yaml = "0.9"
 

@@ -5,6 +5,19 @@ All notable changes to **Kelp** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`kelp validate` (`/validate`)**: Offline validator checking `apiVersion`, `kind`, habitat zone references, override targets, duplicate releases, and `values` file existence.
+- **`kelp history` (`/history`)**: Parallel Helm revision history across targeted habitat zones with `--max` and `-o table|json|yaml`.
+- **`kelp uninstall` (`/uninstall`)**: Parallel `helm uninstall` across targeted habitat zones.
+- **`kelp completions <shell>`**: Native shell completion generation (`bash`, `zsh`, `fish`, `powershell`, `elvish`) automatically installed via Homebrew.
+- **CI/CD flags**: `-o/--output table|json|yaml` on `kelp status` and `kelp history`, `--exit-code` (exit `2` on drift) on `kelp diff`, and `-y/--yes` global flag for non-interactive mutations.
+- **Interactive safety & UX**: Confirmation prompts for `upgrade`, `rollback`, and `uninstall` in interactive terminals (skipped under `--dry-run` or `--yes`), plus live spinners during cluster operations.
+
+### Changed
+- Switched macOS release builds in `.github/workflows/release.yml` to `macos-15-intel` (cross-compiling Apple Silicon `11.0+` and native Intel `10.15+`) to avoid ARM64 runner queue congestion, and enabled automatic Homebrew completion generation in `Formula/kelp.rb`.
+
 ## [0.4.1] - 2026-12-21
 
 ### Changed
