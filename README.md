@@ -29,7 +29,7 @@ brew install kelp
 
 ### Build from Source
 
-Requires [Rust](https://www.rust-lang.org/tools/install) (edition 2021):
+Requires [Rust](https://www.rust-lang.org/tools/install) (edition 2024):
 
 ```bash
 git clone https://github.com/kelp-k8s/kelp.git
