@@ -63,8 +63,8 @@ patches:
 | --- | --- | --- | --- |
 | `concurrency` | `usize` | `5` | Aynı anda paralel işlenecek maksimum namespace sayısı. |
 | `timeout` | `string` | `"5m"` | Helm'e iletilen zaman aşımı (`--timeout`). |
-| `atomic` | `bool` | `true` | `upgrade` için `--atomic`, `rollback`/`uninstall` için `--wait` ekler. |
-| `context` | `string?` | `null` | Varsayılan kubeconfig context'i (`-c/--context` ile ezilir). |
+| `atomic` | `bool` | `true` | `upgrade` için `--atomic`, `rollback` / `uninstall` için `--wait` ekler. |
+| `context` | `string?` | `null` | Varsayılan kubeconfig context'i (`-c` / `--context` ile ezilir). |
 
 ### `habitat`
 

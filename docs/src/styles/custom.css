@@ -3,6 +3,7 @@
   --sl-color-accent-low: #0c3538;
   --sl-color-accent: #139ea6;
   --sl-color-accent-high: #08575c;
+  --sl-content-width: 52rem;
   --sl-font-mono: 'SF Mono', ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
 
@@ -25,4 +26,43 @@
 
 .card {
   border-radius: 12px;
+}
+
+/* Never split short inline code tokens mid-word (e.g. concurrency, string?, --exit-code) */
+.sl-markdown-content :not(pre) > code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  border-radius: 5px;
+  padding: 0.12em 0.4em;
+}
+
+/* Crisp, wide, non-cramped tables across all docs pages */
+.sl-markdown-content table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.sl-markdown-content th,
+.sl-markdown-content td {
+  vertical-align: top;
+  padding-inline: 0.85rem;
+}
+
+.sl-markdown-content th:first-child,
+.sl-markdown-content td:first-child {
+  padding-inline-start: 0.25rem;
+}
+
+/* Keep key / field / type / default / flag / command columns on a single line */
+.sl-markdown-content th:not(:last-child),
+.sl-markdown-content td:not(:last-child) {
+  white-space: nowrap;
+}
+
+.sl-markdown-content td:last-child {
+  min-width: 18rem;
+  width: 100%;
 }

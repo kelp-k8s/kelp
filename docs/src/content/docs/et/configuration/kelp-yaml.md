@@ -63,8 +63,8 @@ patches:
 | --- | --- | --- | --- |
 | `concurrency` | `usize` | `5` | Paralleelselt töödeldavate nimeruumide maksimum. |
 | `timeout` | `string` | `"5m"` | Helmi aegumispiir (`--timeout`). |
-| `atomic` | `bool` | `true` | Lisab `--atomic` (`upgrade`) ja `--wait` (`rollback`/`uninstall`). |
-| `context` | `string?` | `null` | Vaikimisi kubeconfig kontekst (`-c/--context` kirjutab üle). |
+| `atomic` | `bool` | `true` | Lisab `--atomic` (`upgrade`) ja `--wait` (`rollback` / `uninstall`). |
+| `context` | `string?` | `null` | Vaikimisi kubeconfig kontekst (`-c` / `--context` kirjutab üle). |
 
 ### `habitat`
 

@@ -63,8 +63,8 @@ patches:
 | --- | --- | --- | --- |
 | `concurrency` | `usize` | `5` | Maximum number of namespaces processed concurrently. |
 | `timeout` | `string` | `"5m"` | Timeout passed to Helm (`--timeout`). |
-| `atomic` | `bool` | `true` | Passes `--atomic` on `upgrade` and `--wait` on `rollback`/`uninstall`. |
-| `context` | `string?` | `null` | Default kubeconfig context (overridden by `-c/--context`). |
+| `atomic` | `bool` | `true` | Passes `--atomic` on `upgrade` and `--wait` on `rollback` / `uninstall`. |
+| `context` | `string?` | `null` | Default kubeconfig context (overridden by `-c` / `--context`). |
 
 ### `habitat`
 
