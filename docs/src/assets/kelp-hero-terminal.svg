@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="520" viewBox="0 0 680 520">
+  <defs>
+    <linearGradient id="frameStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5CE1E6" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+    <clipPath id="termClip">
+      <rect x="2" y="2" width="676" height="516" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <!-- Terminal Window Frame -->
+  <rect x="2" y="2" width="676" height="516" rx="18" fill="#0F1113"/>
+  <rect x="2" y="2" width="676" height="516" rx="18" fill="none" stroke="url(#frameStroke)" stroke-width="2"/>
+
+  <g clip-path="url(#termClip)">
+    <!-- Titlebar -->
+    <rect x="2" y="2" width="676" height="48" fill="#171A1D"/>
+    <line x1="2" y1="50" x2="678" y2="50" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
+
+    <!-- Traffic lights -->
+    <circle cx="28" cy="26" r="6.5" fill="#FF5F56"/>
+    <circle cx="50" cy="26" r="6.5" fill="#FFBD2E"/>
+    <circle cx="72" cy="26" r="6.5" fill="#27C93F"/>
+
+    <!-- Title -->
+    <text x="340" y="31" text-anchor="middle" fill="#9AA4AE" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="500">kelp — prod-eu-west</text>
+
+    <!-- Version badge -->
+    <rect x="594" y="14" width="66" height="24" rx="12" fill="#5CE1E6" fill-opacity="0.14" stroke="#5CE1E6" stroke-opacity="0.38" stroke-width="1"/>
+    <text x="627" y="30" text-anchor="middle" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700">v0.5.0</text>
+
+    <!-- Executed command: /status prod -->
+    <text x="28" y="88" fill="#4ADE80" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17" font-weight="700">kelp</text>
+    <text x="78" y="88" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17" font-weight="700">❯</text>
+    <text x="100" y="88" fill="#F8FAFC" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17" font-weight="600">/status prod</text>
+
+    <!-- Table header -->
+    <text x="28" y="128" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700">NAMESPACE</text>
+    <text x="184" y="128" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700">CHART</text>
+    <text x="394" y="128" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700">REV</text>
+    <text x="470" y="128" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14" font-weight="700">STATUS</text>
+    <line x1="28" y1="140" x2="652" y2="140" stroke="#2D333B" stroke-width="1.2"/>
+
+    <!-- Row 1 -->
+    <text x="28" y="170" fill="#F1F5F9" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="500">payments</text>
+    <text x="184" y="170" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">web-api-2.4.1</text>
+    <text x="394" y="170" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">14</text>
+    <text x="470" y="170" fill="#4ADE80" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">● deployed</text>
+
+    <!-- Row 2 -->
+    <text x="28" y="202" fill="#F1F5F9" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="500">checkout</text>
+    <text x="184" y="202" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">web-api-2.4.1</text>
+    <text x="394" y="202" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">14</text>
+    <text x="470" y="202" fill="#4ADE80" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">● deployed</text>
+
+    <!-- Row 3 -->
+    <text x="28" y="234" fill="#F1F5F9" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="500">billing</text>
+    <text x="184" y="234" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">web-api-2.4.1</text>
+    <text x="394" y="234" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">14</text>
+    <text x="470" y="234" fill="#4ADE80" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">● deployed</text>
+
+    <!-- Row 4 -->
+    <text x="28" y="266" fill="#F1F5F9" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="500">search</text>
+    <text x="184" y="266" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">web-api-2.4.1</text>
+    <text x="394" y="266" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">14</text>
+    <text x="470" y="266" fill="#4ADE80" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">● deployed</text>
+
+    <!-- Summary footer -->
+    <text x="28" y="298" fill="#64748B" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="13.5">✓ 12 releases across 12 namespaces in 1.18s</text>
+
+    <!-- Divider -->
+    <line x1="28" y1="322" x2="652" y2="322" stroke="#2D333B" stroke-width="1.2"/>
+
+    <!-- Live Interactive Prompt -->
+    <text x="28" y="354" fill="#4ADE80" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17" font-weight="700">kelp</text>
+    <text x="78" y="354" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17" font-weight="700">❯</text>
+    <text x="100" y="354" fill="#F8FAFC" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17" font-weight="700">/</text>
+    <rect x="114" y="338" width="9" height="20" rx="2" fill="#5CE1E6"/>
+    <text x="128" y="354" fill="#475569" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="17">upgrade</text>
+
+    <!-- Boxed Slash-Command Palette -->
+    <rect x="28" y="370" width="624" height="128" rx="12" fill="#15191D" stroke="#2B323B" stroke-width="1.2"/>
+
+    <!-- Active Item -->
+    <rect x="38" y="380" width="604" height="36" rx="8" fill="#5CE1E6" fill-opacity="0.14" stroke="#5CE1E6" stroke-opacity="0.34" stroke-width="1"/>
+    <text x="52" y="403" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">❯</text>
+    <text x="76" y="403" fill="#5CE1E6" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5" font-weight="700">/upgrade</text>
+    <text x="198" y="403" fill="#F1F5F9" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14.5">Upgrade Helm releases in parallel</text>
+
+    <!-- Item 2 -->
+    <text x="76" y="440" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">/diff</text>
+    <text x="198" y="440" fill="#64748B" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14.5">Preview colorized unified manifest diff</text>
+
+    <!-- Item 3 -->
+    <text x="76" y="472" fill="#94A3B8" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="15.5">/rollback</text>
+    <text x="198" y="472" fill="#64748B" font-family="SF Mono, Menlo, Monaco, Consolas, monospace" font-size="14.5">Roll back releases to previous revision</text>
+  </g>
+</svg>

@@ -19,9 +19,18 @@
 }
 
 .hero img {
-  border-radius: 16px;
-  border: 1px solid var(--sl-color-hairline-light);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  width: 100%;
+  max-width: 34rem;
+  height: auto;
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+@media (min-width: 50rem) {
+  .hero {
+    grid-template-columns: 5fr 6fr;
+    gap: 3rem;
+  }
 }
 
 .card {
