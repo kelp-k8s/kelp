@@ -1,0 +1,97 @@
+/* Hallmark · tokens.css · Theme: Console (graphite stepped ground + Kelp turquoise #5CE1E6 accent) */
+
+:root {
+  /* Surfaces (3 lightness steps, neutral graphite subtly cooled toward Kelp hue 200) */
+  --color-paper: oklch(15.5% 0.006 205);
+  --color-paper-2: oklch(19.5% 0.008 205);
+  --color-paper-3: oklch(12% 0.005 205);
+
+  /* Ink */
+  --color-ink: oklch(95% 0.005 205);
+  --color-ink-2: oklch(83% 0.008 205);
+  --color-muted: oklch(71% 0.01 205);
+
+  /* Rules */
+  --color-rule: oklch(29% 0.01 205);
+  --color-rule-2: oklch(40% 0.012 205);
+
+  /* Brand signal — official Kelp turquoise (#5CE1E6) */
+  --color-accent: oklch(83% 0.115 198);
+  --color-accent-hover: oklch(87% 0.105 198);
+  --color-accent-ink: oklch(15% 0.03 198);
+  --color-accent-soft: oklch(25% 0.04 198);
+  --color-focus: oklch(84% 0.18 198);
+
+  /* Semantic instrument signals (diffs & release health only) */
+  --color-ok: oklch(76% 0.14 150);
+  --color-ok-soft: oklch(23% 0.035 150);
+  --color-bad: oklch(70% 0.16 25);
+  --color-bad-soft: oklch(23% 0.04 25);
+  --color-warn: oklch(82% 0.14 80);
+  --color-warn-soft: oklch(27% 0.045 80);
+  --color-selection: color-mix(in oklab, var(--color-accent) 26%, transparent);
+  --color-scrim: oklch(10% 0.005 205 / 0.84);
+
+  /* Typography — 2 families, 2 weights (400, 500) */
+  --font-display: "Host Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-display);
+  --font-outlier: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale */
+  --text-display: clamp(2.75rem, 4.8vw, 4.75rem);
+  --text-display-s: clamp(2.125rem, 3.6vw, 3.5rem);
+  --text-section: clamp(2rem, 3.2vw, 3.25rem);
+  --text-title: 1.5625rem;
+  --text-lead: clamp(1.125rem, 1.35vw, 1.3125rem);
+  --text-md: 1rem;
+  --text-sm: 0.875rem;
+
+  --tracking-display: -0.03em;
+  --display-weight: 500;
+  --body-weight: 400;
+
+  /* Spacing scale */
+  --space-3xs: 0.125rem;
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2.5rem;
+  --space-2xl: 4rem;
+  --space-3xl: 6rem;
+  --space-4xl: 9rem;
+
+  /* Section rhythm */
+  --section-gap-s: 7.5rem;
+  --section-gap: 9rem;
+  --section-gap-l: 11rem;
+
+  /* Layout */
+  --container: 1440px;
+  --gutter: clamp(1.25rem, 4.4vw, 4rem);
+  --gap-columns: 2rem;
+  --nav-height: 4rem;
+
+  /* Geometry */
+  --radius-card: 10px;
+  --radius-pill: 6px;
+  --radius-chip: 4px;
+  --rule-hair: 1px;
+  --shadow-card: none;
+
+  /* Motion */
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Z layers */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+}
