@@ -9,10 +9,10 @@ export default defineConfig({
       description:
         'Many namespaces. One command. Bulk Kubernetes namespace management built on Helm.',
       logo: {
-        src: './src/assets/kelp-logo.svg',
+        src: './src/assets/kelp-logo.png',
         alt: 'Kelp',
       },
-      favicon: '/favicon.svg',
+      favicon: '/favicon.png',
       customCss: ['./src/styles/custom.css'],
       defaultLocale: 'root',
       locales: {
