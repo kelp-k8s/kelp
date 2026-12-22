@@ -21,17 +21,17 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 ## Neden Kelp?
 
-<CardGrid stagger>
+<CardGrid>
   <Card title="Varsayılan olarak toplu" icon="rocket">
-    Namespace'lerinizi <code>kelp.yaml</code> içinde habitat bölgeleri halinde gruplayın; Helm upgrade, diff, rollback ve uninstall işlemlerini paralel yürütün.
+    Namespace'lerinizi `kelp.yaml` içinde habitat bölgeleri halinde gruplayın; Helm upgrade, diff, rollback ve uninstall işlemlerini paralel yürütün.
   </Card>
   <Card title="İnteraktif / kabuğu" icon="laptop">
-    Argümansız <code>kelp</code> çalıştırarak canlı <code>/</code> komut paleti, Tab tamamlama ve kalıcı oturum durumu sunan Claude Code tarzı terminal kabuğunu açın.
+    Argümansız `kelp` çalıştırarak canlı `/` komut paleti, Tab tamamlama ve kalıcı oturum durumu sunan inline terminal kabuğunu açın.
   </Card>
   <Card title="Canlı manifest farkı" icon="magnifier">
-    Harici Helm eklentisi gerektirmeden <code>kelp diff</code> ile canlı cluster manifestleri ile yeni chart şablonları arasındaki renkli farkı önizleyin.
+    Harici Helm eklentisi gerektirmeden `kelp diff` ile canlı cluster manifestleri ile yeni chart şablonları arasındaki renkli farkı önizleyin.
   </Card>
   <Card title="CI/CD ve GitOps uyumlu" icon="approve-check-circle">
-    Çevrimdışı doğrulama (<code>kelp validate</code>), JSON/YAML durum çıktısı, <code>--exit-code</code> drift tespiti ve <code>-y/--yes</code> ile onaysız otomasyon.
+    Çevrimdışı doğrulama (`kelp validate`), JSON/YAML durum çıktısı, `--exit-code` drift tespiti ve `-y/--yes` ile onaysız otomasyon.
   </Card>
 </CardGrid>

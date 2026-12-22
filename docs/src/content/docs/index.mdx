@@ -21,17 +21,17 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 ## Why Kelp?
 
-<CardGrid stagger>
+<CardGrid>
   <Card title="Bulk by default" icon="rocket">
-    Group namespaces into declarative habitat zones in <code>kelp.yaml</code> and run Helm upgrades, diffs, rollbacks, and uninstalls across all of them in parallel.
+    Group namespaces into declarative habitat zones in `kelp.yaml` and run Helm upgrades, diffs, rollbacks, and uninstalls across all of them in parallel.
   </Card>
   <Card title="Interactive / shell" icon="laptop">
-    Run bare <code>kelp</code> to open a Claude Code–style inline terminal shell with a live <code>/</code> command palette, Tab completion, and persistent session state.
+    Run bare `kelp` to open an inline terminal shell with a live `/` command palette, Tab completion, and persistent session state.
   </Card>
   <Card title="Live manifest diffs" icon="magnifier">
-    Preview colorized unified diffs between live cluster manifests and newly rendered charts with <code>kelp diff</code>—no external Helm plugins required.
+    Preview colorized unified diffs between live cluster manifests and newly rendered charts with `kelp diff` — no external Helm plugins required.
   </Card>
   <Card title="CI/CD & GitOps ready" icon="approve-check-circle">
-    Validate configs offline (<code>kelp validate</code>), export JSON/YAML status, detect drift with <code>--exit-code</code>, and skip prompts with <code>-y/--yes</code>.
+    Validate configs offline (`kelp validate`), export JSON/YAML status, detect drift with `--exit-code`, and skip prompts with `-y/--yes`.
   </Card>
 </CardGrid>
