@@ -1,0 +1,24 @@
+/* Kelp brand palette — matching gilaburu.co & Kelp CLI turquoise (#5CE1E6) */
+:root {
+  --sl-color-accent-low: #0c3538;
+  --sl-color-accent: #139ea6;
+  --sl-color-accent-high: #08575c;
+  --sl-font-mono: 'SF Mono', ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #103236;
+  --sl-color-accent: #5ce1e6;
+  --sl-color-accent-high: #a6f2f5;
+  --sl-color-bg: #121211;
+  --sl-color-bg-nav: #161615;
+  --sl-color-bg-sidebar: #141413;
+  --sl-color-hairline-light: #262624;
+  --sl-color-hairline: #232321;
+}
+
+.hero img {
+  border-radius: 16px;
+  border: 1px solid var(--sl-color-hairline-light);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}

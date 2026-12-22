@@ -1,0 +1,37 @@
+---
+title: Kelp Documentation
+description: Many namespaces. One command. Bulk Kubernetes namespace management built on Helm.
+template: splash
+hero:
+  tagline: Many namespaces. One command. Bulk Kubernetes namespace management built on Helm.
+  image:
+    file: ../../assets/kelp-cli-preview.png
+    alt: Kelp interactive CLI showing status table and live slash-command palette
+  actions:
+    - text: Get Started
+      link: /getting-started/overview/
+      icon: right-arrow
+    - text: Install via Homebrew
+      link: /getting-started/installation/
+      variant: minimal
+      icon: laptop
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Why Kelp?
+
+<CardGrid stagger>
+  <Card title="Bulk by default" icon="rocket">
+    Group namespaces into declarative habitat zones in <code>kelp.yaml</code> and run Helm upgrades, diffs, rollbacks, and uninstalls across all of them in parallel.
+  </Card>
+  <Card title="Interactive / shell" icon="laptop">
+    Run bare <code>kelp</code> to open a Claude Code–style inline terminal shell with a live <code>/</code> command palette, Tab completion, and persistent session state.
+  </Card>
+  <Card title="Live manifest diffs" icon="magnifier">
+    Preview colorized unified diffs between live cluster manifests and newly rendered charts with <code>kelp diff</code>—no external Helm plugins required.
+  </Card>
+  <Card title="CI/CD & GitOps ready" icon="approve-check-circle">
+    Validate configs offline (<code>kelp validate</code>), export JSON/YAML status, detect drift with <code>--exit-code</code>, and skip prompts with <code>-y/--yes</code>.
+  </Card>
+</CardGrid>

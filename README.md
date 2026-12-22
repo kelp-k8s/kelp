@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/kelp-k8s/kelp/actions/workflows/ci.yml/badge.svg)](https://github.com/kelp-k8s/kelp/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kelp-k8s/kelp?color=5ce1e6)](https://github.com/kelp-k8s/kelp/releases/latest)
+[![Docs](https://img.shields.io/badge/docs-docs.kelp.to-5ce1e6)](https://docs.kelp.to)
 [![Homebrew](https://img.shields.io/badge/homebrew-kelp--k8s%2Ftap-fbb040?logo=homebrew&logoColor=white)](https://github.com/kelp-k8s/homebrew-tap)
 [![License: MIT](https://img.shields.io/github/license/kelp-k8s/kelp)](LICENSE)
 

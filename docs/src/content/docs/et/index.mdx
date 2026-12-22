@@ -1,0 +1,37 @@
+---
+title: Kelpi dokumentatsioon
+description: Palju nimeruume. Üks käsk. Helmi baasil Kubernetese nimeruumide hulgihaldus.
+template: splash
+hero:
+  tagline: Palju nimeruume. Üks käsk. Helmi baasil Kubernetese nimeruumide hulgihaldus.
+  image:
+    file: ../../../assets/kelp-cli-preview.png
+    alt: Kelpi interaktiivne CLI olekutabeli ja reaalajas kaldkriipsukäskude menüüga
+  actions:
+    - text: Alusta
+      link: /et/getting-started/overview/
+      icon: right-arrow
+    - text: Paigalda Homebrew'ga
+      link: /et/getting-started/installation/
+      variant: minimal
+      icon: laptop
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Miks Kelp?
+
+<CardGrid stagger>
+  <Card title="Vaikimisi hulgi" icon="rocket">
+    Rühmitage nimeruumid failis <code>kelp.yaml</code> tsoonideks ning käivitage Helmi uuendused, võrdlused, tagasikerimised ja eemaldamised paralleelselt.
+  </Card>
+  <Card title="Interaktiivne / kest" icon="laptop">
+    Käivitage <code>kelp</code> ilma argumentideta, et avada reaalajas <code>/</code> käsupaleti, Tab-täitmise ja püsiva seansiolekuga terminalikest.
+  </Card>
+  <Card title="Reaalajas manifestide diff" icon="magnifier">
+    Võrrelge klastri elusaid manifeste ja uusi chart'e värvilise unified diff vaatega (<code>kelp diff</code>) ilma väliste Helmi pistikprogrammideta.
+  </Card>
+  <Card title="CI/CD ja GitOps valmis" icon="approve-check-circle">
+    Kontrollige seadistust võrguühenduseta (<code>kelp validate</code>), eksportige JSON/YAML olekut, tuvastage muutusi lipuga <code>--exit-code</code> ja jätke kinnitused vahele lipuga <code>-y/--yes</code>.
+  </Card>
+</CardGrid>
