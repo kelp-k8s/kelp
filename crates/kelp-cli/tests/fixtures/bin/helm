@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stand-in for helm: fails in the "broken" namespace and succeeds elsewhere.
+case " $* " in
+*" --namespace broken "*)
+    echo "Error: simulated helm failure" >&2
+    exit 1
+    ;;
+esac
+echo "ok"

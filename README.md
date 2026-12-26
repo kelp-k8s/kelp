@@ -217,6 +217,8 @@ kelp upgrade [-t, --target <ZONE>] [-y, --yes]
 
 - `-t, --target <ZONE>` — Upgrade releases only for a specific habitat zone (applying matching `overrides`).
 
+Exits with status code `1` if the upgrade fails in any namespace. The remaining namespaces are still attempted.
+
 #### `kelp diff`
 
 Compare currently deployed Helm manifests (`helm get manifest`) against freshly rendered templates (`helm template`) in parallel across targeted namespaces.
