@@ -660,6 +660,8 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
     let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
+    let mut failed = 0;
+    let mut total = 0;
 
     for release in &cfg.releases {
         let resolved = resolve_zones(
@@ -711,6 +713,8 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
             )
             .await?;
             spinner.finish().await;
+            failed += report.failed;
+            total += report.total;
 
             for r in &report.results {
                 if r.success {
@@ -746,6 +750,18 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
                     release.name, zone_name, report.succeeded, report.failed, report.total
                 ),
             }
+        }
+    }
+
+    // Every zone is attempted first, so one failure never hides the remaining results.
+    if failed > 0 {
+        match session.lang {
+            Lang::En => {
+                anyhow::bail!("Upgrade failed for {failed} of {total} namespace target(s).")
+            }
+            Lang::Tr => anyhow::bail!(
+                "Güncelleme {total} namespace hedefinden {failed} tanesinde başarısız oldu."
+            ),
         }
     }
 

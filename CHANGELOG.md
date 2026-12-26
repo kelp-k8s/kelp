@@ -5,6 +5,11 @@ All notable changes to **Kelp** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **`kelp upgrade`** now exits with code `1` when the upgrade fails in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
