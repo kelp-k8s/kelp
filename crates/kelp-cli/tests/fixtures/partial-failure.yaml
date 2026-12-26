@@ -1,0 +1,11 @@
+apiVersion: kelp/v1
+kind: Kelp
+habitat:
+  mixed:
+    names: [broken, healthy]
+  stable:
+    names: [steady]
+releases:
+  - name: web
+    chart: ./chart
+    target: [mixed, stable]

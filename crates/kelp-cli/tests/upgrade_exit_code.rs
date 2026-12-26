@@ -14,7 +14,7 @@ fn upgrade(extra_args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kelp"))
         .env("PATH", path)
         .arg("--config")
-        .arg(fixtures.join("kelp.yaml"))
+        .arg(fixtures.join("partial-failure.yaml"))
         .args(["--yes", "upgrade"])
         .args(extra_args)
         .output()
