@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
 ### Fixed
-- **`kelp upgrade`** now exits with code `1` when the upgrade fails in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted.
+- **`kelp upgrade`** now exits with code `1` when the upgrade fails in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted. Pipelines that previously stayed green despite failed namespaces will now fail.
 
 ## [0.5.0] - 2026-12-22
 
@@ -64,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`kelp upgrade`**: Concurrent `helm upgrade --install` runner with `--dry-run`, atomic rollbacks, timeouts, and per-zone overrides.
 - Cross-platform release builds for macOS (ARM64 & Intel) and Linux (AMD64 & ARM64) distributed via `kelp-k8s/homebrew-tap`.
 
+[0.5.1]: https://github.com/kelp-k8s/kelp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kelp-k8s/kelp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/kelp-k8s/kelp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/kelp-k8s/kelp/compare/v0.3.0...v0.4.0
