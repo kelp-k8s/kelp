@@ -232,6 +232,8 @@ kelp diff [-t, --target <ZONE>] [-r, --release <RELEASE>] [--context-lines <N>] 
 - `--context-lines <N>` — Number of unchanged context lines around each diff hunk (default: `3`).
 - `--exit-code` — Exit with status code `2` if manifest differences are detected (useful in CI/GitOps pipelines).
 
+Exits with status code `1` if the comparison fails in any namespace, even when differences are found in others. The remaining namespaces are still compared.
+
 #### `kelp rollback`
 
 Roll back Helm releases in parallel across targeted habitat zones to a previous revision.
@@ -244,6 +246,8 @@ kelp rollback [-t, --target <ZONE>] [-r, --release <RELEASE>] [--revision <REV>]
 - `-r, --release <RELEASE>` — Limit rollback to a specific release name.
 - `--revision <REV>` — Target Helm revision number (omitting it rolls back to the previous revision).
 
+Exits with status code `1` if the rollback fails in any namespace. The remaining namespaces are still attempted.
+
 #### `kelp uninstall`
 
 Uninstall Helm releases in parallel across targeted habitat zones.
@@ -251,6 +255,8 @@ Uninstall Helm releases in parallel across targeted habitat zones.
 ```bash
 kelp uninstall [-t, --target <ZONE>] [-r, --release <RELEASE>] [-y, --yes]
 ```
+
+Exits with status code `1` if the uninstall fails in any namespace. The remaining namespaces are still attempted.
 
 #### `kelp completions`
 

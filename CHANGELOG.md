@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`kelp rollback`** and **`kelp uninstall`** now exit with code `1` when they fail in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted.
+- **`kelp diff`** now exits with code `1`, with or without `--exit-code`, when the comparison fails in any namespace, and no longer prints "All targeted releases are up to date." in that case. An error takes precedence over exit code `2` for detected changes.
+
 ## [0.5.1] - 2026-12-26
 
 ### Fixed
