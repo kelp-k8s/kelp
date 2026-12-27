@@ -1,9 +1,14 @@
 #!/bin/sh
 # Stand-in for helm: fails in the "broken" namespace and succeeds elsewhere.
+# In the "drifted" namespace the live manifest differs from the rendered one.
 case " $* " in
 *" --namespace broken "*)
     echo "Error: simulated helm failure" >&2
     exit 1
+    ;;
+" get manifest "*" --namespace drifted "*)
+    echo "outdated"
+    exit 0
     ;;
 esac
 echo "ok"

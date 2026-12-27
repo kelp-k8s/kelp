@@ -96,7 +96,7 @@ enum Commands {
         /// Number of unchanged context lines around each diff hunk
         #[arg(long, default_value_t = 3)]
         context_lines: usize,
-        /// Exit with code 2 when manifest changes are detected (CI/GitOps friendly)
+        /// Exit with code 2 when manifest changes are detected, 1 on errors (CI/GitOps friendly)
         #[arg(long)]
         exit_code: bool,
     },

@@ -1,0 +1,11 @@
+apiVersion: kelp/v1
+kind: Kelp
+habitat:
+  changed:
+    names: [drifted]
+  mixed:
+    names: [broken, drifted]
+releases:
+  - name: web
+    chart: ./chart
+    target: [changed, mixed]

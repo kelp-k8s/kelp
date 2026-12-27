@@ -656,6 +656,28 @@ pub async fn cmd_init(session: &SessionContext, include_system: bool, force: boo
     Ok(())
 }
 
+/// Turns per-namespace failures into an error, so the process exits with code 1.
+/// Call it after every zone was attempted, so one failure never hides the remaining results.
+fn ensure_no_failures(
+    lang: Lang,
+    action_en: &str,
+    action_tr: &str,
+    failed: usize,
+    total: usize,
+) -> Result<()> {
+    if failed == 0 {
+        return Ok(());
+    }
+    match lang {
+        Lang::En => {
+            anyhow::bail!("{action_en} failed for {failed} of {total} namespace target(s).")
+        }
+        Lang::Tr => anyhow::bail!(
+            "{action_tr} {total} namespace hedefinden {failed} tanesinde başarısız oldu."
+        ),
+    }
+}
+
 pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Result<()> {
     let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
@@ -753,19 +775,7 @@ pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Re
         }
     }
 
-    // Every zone is attempted first, so one failure never hides the remaining results.
-    if failed > 0 {
-        match session.lang {
-            Lang::En => {
-                anyhow::bail!("Upgrade failed for {failed} of {total} namespace target(s).")
-            }
-            Lang::Tr => anyhow::bail!(
-                "Güncelleme {total} namespace hedefinden {failed} tanesinde başarısız oldu."
-            ),
-        }
-    }
-
-    Ok(())
+    ensure_no_failures(session.lang, "Upgrade", "Güncelleme", failed, total)
 }
 
 pub async fn cmd_status(
@@ -886,6 +896,8 @@ pub async fn cmd_diff(
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut any_diff = false;
+    let mut failed = 0;
+    let mut total = 0;
 
     for release in &cfg.releases {
         if let Some(ref filter) = release_filter
@@ -933,9 +945,11 @@ pub async fn cmd_diff(
             )
             .await?;
             spinner.finish().await;
+            total += results.len();
 
             for item in results {
                 if let Some(err) = item.error {
+                    failed += 1;
                     let mark = if color {
                         "✗".red().bold().to_string()
                     } else {
@@ -978,6 +992,9 @@ pub async fn cmd_diff(
         }
     }
 
+    // A failed comparison is an error, even if other namespaces have changes.
+    ensure_no_failures(session.lang, "Diff", "Fark hesaplama", failed, total)?;
+
     if !any_diff {
         println!(
             "{}",
@@ -1000,6 +1017,8 @@ pub async fn cmd_rollback(
     let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
+    let mut failed = 0;
+    let mut total = 0;
 
     for release in &cfg.releases {
         if let Some(ref filter) = release_filter
@@ -1056,6 +1075,8 @@ pub async fn cmd_rollback(
             )
             .await?;
             spinner.finish().await;
+            failed += report.failed;
+            total += report.total;
 
             for r in &report.results {
                 if r.success {
@@ -1094,7 +1115,7 @@ pub async fn cmd_rollback(
         }
     }
 
-    Ok(())
+    ensure_no_failures(session.lang, "Rollback", "Geri alma", failed, total)
 }
 
 pub async fn cmd_uninstall(
@@ -1105,6 +1126,8 @@ pub async fn cmd_uninstall(
     let cfg = load_config(&session.config, session.lang)?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
+    let mut failed = 0;
+    let mut total = 0;
 
     for release in &cfg.releases {
         if let Some(ref filter) = release_filter
@@ -1156,6 +1179,8 @@ pub async fn cmd_uninstall(
                 kelp_core::runner::uninstall_bulk(release, &namespaces, &defaults, session.dry_run)
                     .await?;
             spinner.finish().await;
+            failed += report.failed;
+            total += report.total;
 
             for r in &report.results {
                 if r.success {
@@ -1194,7 +1219,7 @@ pub async fn cmd_uninstall(
         }
     }
 
-    Ok(())
+    ensure_no_failures(session.lang, "Uninstall", "Kaldırma", failed, total)
 }
 
 fn parse_yaml_documents(content: &str) -> Result<Vec<Value>> {
