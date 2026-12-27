@@ -28,6 +28,29 @@ fn file_exists(file: &str, base_dir: Option<&Path>) -> bool {
     p.exists()
 }
 
+/// The durations Helm accepts for `--timeout`, such as "1h30m" or "0".
+fn is_duration(raw: &str) -> bool {
+    if raw == "0" {
+        return true;
+    }
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let (number, tail) = rest.split_at(digits);
+        if number.parse::<f64>().is_err() {
+            return false;
+        }
+        let units = ["ns", "us", "µs", "μs", "ms", "s", "m", "h"];
+        match units.iter().find_map(|unit| tail.strip_prefix(unit)) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    !raw.is_empty()
+}
+
 pub fn validate_config(config: &KelpConfig, base_dir: Option<&Path>) -> ValidationReport {
     let mut report = ValidationReport::default();
 
@@ -59,6 +82,11 @@ pub fn validate_config(config: &KelpConfig, base_dir: Option<&Path>) -> Validati
         report
             .errors
             .push("defaults.timeout must not be empty".to_string());
+    } else if !is_duration(&config.defaults.timeout) {
+        report.errors.push(format!(
+            "defaults.timeout '{}' is not a duration (use a number with a unit, such as '90s', '5m' or '1h30m')",
+            config.defaults.timeout
+        ));
     }
 
     if config.habitat.is_empty() {
@@ -225,6 +253,16 @@ mod tests {
         let report = validate_config(&cfg, None);
         assert!(report.is_valid());
         assert!(report.warnings.is_empty());
+    }
+
+    #[test]
+    fn accepts_only_durations_as_timeout() {
+        for good in ["5m", "90s", "1h30m", "1.5h", "500ms", "0"] {
+            assert!(is_duration(good), "{good}");
+        }
+        for bad in ["banana", "5", "5 m", "m", "5m banana", "1..5s", "-5m", ""] {
+            assert!(!is_duration(bad), "{bad}");
+        }
     }
 
     #[test]

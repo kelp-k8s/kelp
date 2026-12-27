@@ -178,7 +178,8 @@ fn build_layout(
 
 async fn fetch_helm_releases(context: Option<&str>) -> Result<Vec<HelmListItem>> {
     let mut cmd = Command::new("helm");
-    cmd.args(["list", "--all-namespaces", "--output", "json"]);
+    // Without `--max 0` Helm returns only the first 256 releases
+    cmd.args(["list", "--all-namespaces", "--max", "0", "--output", "json"]);
 
     if let Some(ctx) = context {
         cmd.args(["--kube-context", ctx]);

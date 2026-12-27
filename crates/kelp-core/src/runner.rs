@@ -25,6 +25,32 @@ pub struct ExecutionReport {
     pub results: Vec<TaskResult>,
 }
 
+/// The version of the installed Helm, such as "v4.3.3". Empty if it cannot be read.
+async fn helm_version() -> String {
+    match Command::new("helm")
+        .args(["version", "--template", "{{.Version}}"])
+        .output()
+        .await
+    {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Helm 4 renamed `--atomic` and deprecated the old name.
+fn atomic_flag(helm_version: &str) -> &'static str {
+    let major = helm_version
+        .trim_start_matches('v')
+        .split('.')
+        .next()
+        .and_then(|part| part.parse::<u32>().ok());
+    if major.is_some_and(|m| m >= 4) {
+        "--rollback-on-failure"
+    } else {
+        "--atomic"
+    }
+}
+
 pub async fn upgrade_bulk(
     release: &ReleaseEntry,
     namespaces: &[String],
@@ -35,6 +61,11 @@ pub async fn upgrade_bulk(
     let concurrency = defaults.concurrency.max(1);
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let mut set = JoinSet::new();
+    let atomic_flag = if defaults.atomic {
+        Some(atomic_flag(&helm_version().await))
+    } else {
+        None
+    };
 
     for ns in namespaces {
         let permit = semaphore
@@ -50,7 +81,15 @@ pub async fn upgrade_bulk(
 
         set.spawn(async move {
             let _permit = permit;
-            run_single_helm_upgrade(&release, &ns, &defaults, override_cfg.as_ref(), dry_run).await
+            run_single_helm_upgrade(
+                &release,
+                &ns,
+                &defaults,
+                override_cfg.as_ref(),
+                atomic_flag,
+                dry_run,
+            )
+            .await
         });
     }
 
@@ -87,6 +126,7 @@ async fn run_single_helm_upgrade(
     namespace: &str,
     defaults: &Defaults,
     override_cfg: Option<&ReleaseOverride>,
+    atomic_flag: Option<&str>,
     dry_run: bool,
 ) -> TaskResult {
     let start = Instant::now();
@@ -107,8 +147,8 @@ async fn run_single_helm_upgrade(
     if let Some(ctx) = &defaults.context {
         cmd.args(["--kube-context", ctx]);
     }
-    if defaults.atomic {
-        cmd.arg("--atomic");
+    if let Some(flag) = atomic_flag {
+        cmd.arg(flag);
     }
     if dry_run {
         cmd.arg("--dry-run");
@@ -398,5 +438,17 @@ async fn run_single_helm_uninstall(
             output: String::new(),
             error: Some(format!("Failed to execute helm: {}", e)),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_atomic_flag_for_the_installed_helm() {
+        assert_eq!(atomic_flag("v4.3.3"), "--rollback-on-failure");
+        assert_eq!(atomic_flag("v3.19.0"), "--atomic");
+        assert_eq!(atomic_flag(""), "--atomic");
     }
 }

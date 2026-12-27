@@ -87,7 +87,8 @@ pub async fn get_status(
     }
 
     let mut cmd = Command::new("helm");
-    cmd.args(["list", "--all-namespaces", "--output", "json"]);
+    // Without `--max 0` Helm returns only the first 256 releases
+    cmd.args(["list", "--all-namespaces", "--max", "0", "--output", "json"]);
 
     let effective_context = context.or(config.defaults.context.as_deref());
     if let Some(ctx) = effective_context {

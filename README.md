@@ -186,7 +186,7 @@ Helm does not record where a chart came from. Kelp fills in the repository when 
 
 #### `kelp validate`
 
-Validate `kelp.yaml` offline (checks `apiVersion`, `kind`, habitat zone references, override targets, and `values` file paths).
+Validate `kelp.yaml` offline (checks `apiVersion`, `kind`, habitat zone references, override targets, unknown fields, the timeout, and `values` file paths).
 
 ```bash
 kelp validate
@@ -261,6 +261,8 @@ Uninstall Helm releases in parallel across targeted habitat zones.
 kelp uninstall [-t, --target <ZONE>] [-r, --release <RELEASE>] [-y, --yes]
 ```
 
+Asks for confirmation in a terminal. Without a terminal, such as in CI, it needs `--yes` or `--dry-run`.
+
 Exits with status code `1` if the uninstall fails in any namespace. The remaining namespaces are still attempted.
 
 #### `kelp completions`
@@ -282,8 +284,8 @@ kelp build [-b, --base <PATH>] [-p, --patch <FILE>] [-t, --target <ZONE>] [--nam
 - `-b, --base <PATH>` — Base YAML manifest file or directory. If omitted, releases in `kelp.yaml` are rendered via `helm template`.
 - `-p, --patch <FILE>` — Additional overlay YAML file merged into each document via `deep_merge`.
 - `-t, --target <ZONE>` — Limit output to a specific habitat zone.
-- `--name-prefix <PREFIX>` — Prefix to prepend to resource names.
-- `--name-suffix <SUFFIX>` — Suffix to append to resource names.
+- `--name-prefix <PREFIX>` — Prefix to prepend to resource names and to references to them.
+- `--name-suffix <SUFFIX>` — Suffix to append to resource names and to references to them.
 - `-o, --output <FILE>` — Write rendered YAML to a file instead of stdout.
 
 ## Contributing & Changelog

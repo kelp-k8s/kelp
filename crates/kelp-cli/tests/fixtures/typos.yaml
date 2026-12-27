@@ -1,0 +1,18 @@
+# Mistakes that used to pass silently
+apiVersion: kelp.gilaburu.co/v1alpha1
+kind: KelpConfig
+defaults:
+  timeout: banana
+habitat:
+  prod:
+    names: [healthy]
+releases:
+  - name: web
+    chart: oci://example/web
+    target: [prod]
+    overides:
+      prod:
+        version: 1.0.0
+  - name: db
+    chart: oci://example/db
+    target: [prdo]

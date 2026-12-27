@@ -7,3 +7,4 @@ pub mod overlay;
 pub mod runner;
 pub mod status;
 pub mod validate;
+pub mod yaml;
