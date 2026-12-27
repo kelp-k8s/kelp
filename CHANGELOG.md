@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
 ### Fixed
-- **`kelp rollback`** and **`kelp uninstall`** now exit with code `1` when they fail in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted.
+- **`kelp rollback`** and **`kelp uninstall`** now exit with code `1` when they fail in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted. Pipelines that previously stayed green despite failed namespaces will now fail.
 - **`kelp diff`** now exits with code `1`, with or without `--exit-code`, when the comparison fails in any namespace, and no longer prints "All targeted releases are up to date." in that case. An error takes precedence over exit code `2` for detected changes.
 - **`/upgrade <zone> -r <name>`** in the interactive shell now upgrades only that release. The filter was accepted but ignored, so every release in the zone was upgraded.
 - **`kelp diff`** no longer reports changes when nothing changed. It ignores trailing blank lines and chart hooks, and uses the values of the live release when `kelp.yaml` sets none, as `helm upgrade` does.
@@ -81,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`kelp upgrade`**: Concurrent `helm upgrade --install` runner with `--dry-run`, atomic rollbacks, timeouts, and per-zone overrides.
 - Cross-platform release builds for macOS (ARM64 & Intel) and Linux (AMD64 & ARM64) distributed via `kelp-k8s/homebrew-tap`.
 
+[0.6.0]: https://github.com/kelp-k8s/kelp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/kelp-k8s/kelp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kelp-k8s/kelp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/kelp-k8s/kelp/compare/v0.4.0...v0.4.1
