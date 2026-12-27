@@ -42,7 +42,7 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/upgrade",
-        usage: "/upgrade [zone]",
+        usage: "/upgrade [zone] [--release <name>]",
         desc_en: "Upgrade Helm releases in parallel across target zones",
         desc_tr: "Hedef habitat bölgelerindeki Helm release'leri paralel güncelle",
     },
@@ -1251,7 +1251,7 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
         }
         "/upgrade" => {
             let parsed = parse_optional_target_and_flags(rest)?;
-            cmd_upgrade(session, parsed.target).await?;
+            cmd_upgrade(session, parsed.target, parsed.release).await?;
         }
         "/diff" => {
             let parsed = parse_optional_target_and_flags(rest)?;

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Stand-in for helm: fails in the "broken" namespace and succeeds elsewhere.
 # In the "drifted" namespace the live manifest differs from the rendered one.
+# With HELM_LOG set, every call is written to that file.
+[ -z "$HELM_LOG" ] || echo "$*" >>"$HELM_LOG"
 case " $* " in
 *" --namespace broken "*)
     echo "Error: simulated helm failure" >&2
@@ -8,6 +10,11 @@ case " $* " in
     ;;
 " get manifest "*" --namespace drifted "*)
     echo "outdated"
+    exit 0
+    ;;
+" get manifest "*)
+    # Real Helm ends the stored manifest with extra blank lines
+    printf 'ok\n\n\n'
     exit 0
     ;;
 esac

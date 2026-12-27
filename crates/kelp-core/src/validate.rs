@@ -15,7 +15,7 @@ impl ValidationReport {
     }
 }
 
-fn values_file_exists(file: &str, base_dir: Option<&Path>) -> bool {
+fn file_exists(file: &str, base_dir: Option<&Path>) -> bool {
     let p = Path::new(file);
     if p.is_absolute() {
         return p.exists();
@@ -110,6 +110,12 @@ pub fn validate_config(config: &KelpConfig, base_dir: Option<&Path>) -> Validati
             report
                 .errors
                 .push(format!("{label}: chart must not be empty"));
+        } else if !rel.chart.contains('/') && !file_exists(&rel.chart, base_dir) {
+            // Helm only accepts a name without a slash when it is a local path
+            report.errors.push(format!(
+                "{label}: chart '{}' has no repository (use 'repo/{}', an oci:// URL or a local path)",
+                rel.chart, rel.chart
+            ));
         }
 
         if rel.target.is_empty() {
@@ -127,7 +133,7 @@ pub fn validate_config(config: &KelpConfig, base_dir: Option<&Path>) -> Validati
         }
 
         if let Some(val_file) = &rel.values
-            && !values_file_exists(val_file, base_dir)
+            && !file_exists(val_file, base_dir)
         {
             report
                 .errors
@@ -147,7 +153,7 @@ pub fn validate_config(config: &KelpConfig, base_dir: Option<&Path>) -> Validati
             }
 
             if let Some(val_file) = &ovr.values
-                && !values_file_exists(val_file, base_dir)
+                && !file_exists(val_file, base_dir)
             {
                 report.errors.push(format!(
                     "{label}.overrides.{ovr_zone}: values file '{val_file}' does not exist"
@@ -219,6 +225,14 @@ mod tests {
         let report = validate_config(&cfg, None);
         assert!(report.is_valid());
         assert!(report.warnings.is_empty());
+    }
+
+    #[test]
+    fn rejects_chart_without_repository() {
+        let mut cfg = sample_valid_config();
+        cfg.releases[0].chart = "web".to_string();
+        let report = validate_config(&cfg, None);
+        assert!(report.errors[0].contains("chart 'web' has no repository"));
     }
 
     #[test]
