@@ -64,7 +64,7 @@ kelp
 Inside the interactive shell:
 - Type `/` to open the live filterable slash-command palette (`↑`/`↓` to select, `Tab` to autocomplete commands, habitat zones, and release names, `Enter` to run).
 - Use session commands to inspect or switch state without retyping flags:
-  - `/status [zone]`, `/diff [zone]`, `/upgrade [zone]`, `/rollback [zone]`, `/history [zone]`, `/uninstall [zone]`, `/build [...]`, `/validate`, `/init`
+  - `/status [zone]`, `/diff [zone]`, `/upgrade [zone] [-r <name>]`, `/rollback [zone]`, `/history [zone]`, `/uninstall [zone]`, `/build [...]`, `/validate`, `/init`
   - `/habitats` and `/releases` — inspect your `kelp.yaml` configuration
   - `/context [name|clear]` — switch or reset the active kubeconfig context
   - `/dry-run [on|off]` — toggle session-wide dry-run mode
@@ -151,6 +151,8 @@ patches:
       spec.replicas: 3
 ```
 
+Relative `values` files and local chart paths are looked up next to `kelp.yaml` first, then in the current directory.
+
 ## CLI Reference
 
 ### Global Flags
@@ -179,6 +181,8 @@ kelp init [--include-system] [--force]
 
 - `--include-system` — Include system namespaces (`kube-system`, `kube-public`, `kube-node-lease`).
 - `--force` — Overwrite an existing `kelp.yaml` file.
+
+Helm does not record where a chart came from. Kelp fills in the repository when exactly one of your configured Helm repositories has that chart and version. Otherwise it lists the charts you need to complete before upgrading.
 
 #### `kelp validate`
 
@@ -212,10 +216,11 @@ kelp history [-t, --target <ZONE>] [-r, --release <RELEASE>] [--max <N>] [-o, --
 Run `helm upgrade --install` in parallel across all namespaces in the target habitat zones (prompts for confirmation in interactive terminals unless `--yes` or `--dry-run` is passed).
 
 ```bash
-kelp upgrade [-t, --target <ZONE>] [-y, --yes]
+kelp upgrade [-t, --target <ZONE>] [-r, --release <RELEASE>] [-y, --yes]
 ```
 
 - `-t, --target <ZONE>` — Upgrade releases only for a specific habitat zone (applying matching `overrides`).
+- `-r, --release <RELEASE>` — Upgrade only one release.
 
 Exits with status code `1` if the upgrade fails in any namespace. The remaining namespaces are still attempted.
 

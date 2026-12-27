@@ -1,7 +1,9 @@
 use crate::config::{Defaults, ReleaseEntry, ReleaseOverride};
 use anyhow::{Context, Result};
 use serde::Serialize;
+use std::process::{Output, Stdio};
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -215,11 +217,36 @@ async fn fetch_live_manifest(
     }
 }
 
+/// Values stored with the live release, as YAML.
+async fn fetch_live_values(
+    release_name: &str,
+    namespace: &str,
+    context: Option<&str>,
+) -> Result<String> {
+    let mut cmd = Command::new("helm");
+    cmd.args(["get", "values", release_name, "--namespace", namespace]);
+    cmd.args(["--output", "yaml"]);
+    if let Some(ctx) = context {
+        cmd.args(["--kube-context", ctx]);
+    }
+    let output = cmd
+        .output()
+        .await
+        .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("helm get values failed: {}", stderr.trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `live_values` are the values of the live release, for when kelp.yaml sets none.
 async fn render_desired_manifest(
     release: &ReleaseEntry,
     namespace: &str,
     context: Option<&str>,
     override_cfg: Option<&ReleaseOverride>,
+    live_values: Option<&str>,
 ) -> Result<String> {
     let mut cmd = Command::new("helm");
     cmd.args([
@@ -228,6 +255,8 @@ async fn render_desired_manifest(
         &release.chart,
         "--namespace",
         namespace,
+        // Helm keeps hooks out of the stored manifest
+        "--no-hooks",
     ]);
 
     if let Some(ctx) = context {
@@ -252,9 +281,12 @@ async fn render_desired_manifest(
             cmd.args(["--set", &format!("{k}={v}")]);
         }
     }
+    if live_values.is_some() {
+        cmd.args(["-f", "-"]);
+        cmd.stdin(Stdio::piped());
+    }
 
-    let output = cmd
-        .output()
+    let output = run_with_input(cmd, live_values)
         .await
         .context("Failed to execute 'helm'. Make sure Helm is installed and on your PATH.")?;
 
@@ -264,6 +296,44 @@ async fn render_desired_manifest(
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+async fn run_with_input(mut cmd: Command, input: Option<&str>) -> std::io::Result<Output> {
+    let Some(input) = input else {
+        return cmd.output().await;
+    };
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Helm may exit before reading everything; its own error is the useful one
+        let _ = stdin.write_all(input.as_bytes()).await;
+    }
+    child.wait_with_output().await
+}
+
+async fn live_and_desired(
+    release: &ReleaseEntry,
+    namespace: &str,
+    context: Option<&str>,
+    override_cfg: Option<&ReleaseOverride>,
+) -> Result<(String, bool, String)> {
+    let (live, is_new) = fetch_live_manifest(&release.name, namespace, context).await?;
+    // Without values of its own, `helm upgrade` keeps those of the live release
+    let sets_values = release.values.is_some()
+        || override_cfg.is_some_and(|o| o.values.is_some() || !o.set.is_empty());
+    let live_values = if is_new || sets_values {
+        None
+    } else {
+        Some(fetch_live_values(&release.name, namespace, context).await?)
+    };
+    let desired = render_desired_manifest(
+        release,
+        namespace,
+        context,
+        override_cfg,
+        live_values.as_deref(),
+    )
+    .await?;
+    Ok((live, is_new, desired))
 }
 
 pub async fn diff_bulk(
@@ -294,17 +364,14 @@ pub async fn diff_bulk(
         set.spawn(async move {
             let _permit = permit;
             let ctx = defaults.context.as_deref();
-            let live_res = fetch_live_manifest(&release.name, &ns, ctx).await;
-            let desired_res =
-                render_desired_manifest(&release, &ns, ctx, override_cfg.as_ref()).await;
-
-            match (live_res, desired_res) {
-                (Ok((live, is_new)), Ok(desired)) => {
+            match live_and_desired(&release, &ns, ctx, override_cfg.as_ref()).await {
+                Ok((live, is_new, desired)) => {
                     let old_label = format!("live/{ns}/{}", release.name);
                     let new_label = format!("desired/{ns}/{}", release.name);
                     let diff = compute_unified_diff(
-                        &live,
-                        &desired,
+                        // `helm get manifest` ends with extra blank lines
+                        live.trim_end(),
+                        desired.trim_end(),
                         &old_label,
                         &new_label,
                         context_lines,
@@ -320,7 +387,7 @@ pub async fn diff_bulk(
                         error: None,
                     }
                 }
-                (Err(e), _) | (_, Err(e)) => DiffResult {
+                Err(e) => DiffResult {
                     zone,
                     namespace: ns,
                     release: release.name,

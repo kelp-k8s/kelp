@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,4 +91,25 @@ pub struct PatchEntry {
     pub matcher: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub set: Option<BTreeMap<String, serde_yaml::Value>>,
+}
+
+impl KelpConfig {
+    /// Makes relative `values` and local `chart` paths work from any directory, by looking next
+    /// to `kelp.yaml` first. Paths not found there are left alone, so Helm still resolves them
+    /// against the current directory.
+    pub fn resolve_paths(&mut self, base_dir: &Path) {
+        let resolve = |path: &mut String| {
+            let candidate = base_dir.join(path.as_str());
+            if !path.is_empty() && candidate.exists() {
+                *path = candidate.to_string_lossy().into_owned();
+            }
+        };
+        for release in &mut self.releases {
+            resolve(&mut release.chart);
+            release.values.iter_mut().for_each(resolve);
+            for ovr in release.overrides.values_mut() {
+                ovr.values.iter_mut().for_each(resolve);
+            }
+        }
+    }
 }

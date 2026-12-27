@@ -60,6 +60,9 @@ enum Commands {
         /// Filter to a specific habitat zone
         #[arg(short, long)]
         target: Option<String>,
+        /// Filter to a specific release name
+        #[arg(short, long)]
+        release: Option<String>,
     },
     /// Show Helm release status across habitat zones
     Status {
@@ -167,7 +170,9 @@ async fn main() -> Result<()> {
             force,
         }) => cmd_init(&session, include_system, force).await?,
         Some(Commands::Validate) => cmd_validate(&session)?,
-        Some(Commands::Upgrade { target }) => cmd_upgrade(&session, target).await?,
+        Some(Commands::Upgrade { target, release }) => {
+            cmd_upgrade(&session, target, release).await?
+        }
         Some(Commands::Status { target, output }) => cmd_status(&session, target, output).await?,
         Some(Commands::History {
             target,

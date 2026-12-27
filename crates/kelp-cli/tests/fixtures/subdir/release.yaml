@@ -1,0 +1,16 @@
+apiVersion: kelp.gilaburu.co/v1alpha1
+kind: KelpConfig
+habitat:
+  prod:
+    names: [steady]
+releases:
+  - name: web
+    chart: acme/web
+    target: [prod]
+    values: settings/base.yaml
+    overrides:
+      prod:
+        values: settings/prod.yaml
+  - name: db
+    chart: acme/db
+    target: [prod]

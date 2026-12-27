@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **`kelp rollback`** and **`kelp uninstall`** now exit with code `1` when they fail in any namespace, instead of always reporting success to CI. The remaining namespaces and zones are still attempted.
 - **`kelp diff`** now exits with code `1`, with or without `--exit-code`, when the comparison fails in any namespace, and no longer prints "All targeted releases are up to date." in that case. An error takes precedence over exit code `2` for detected changes.
+- **`/upgrade <zone> -r <name>`** in the interactive shell now upgrades only that release. The filter was accepted but ignored, so every release in the zone was upgraded.
+- **`kelp diff`** no longer reports changes when nothing changed. It ignores trailing blank lines and chart hooks, and uses the values of the live release when `kelp.yaml` sets none, as `helm upgrade` does.
+- **Relative paths** in `kelp.yaml` (`values` and local charts) are now looked up next to `kelp.yaml` first, then in the current directory, so `kelp -f deploy/kelp.yaml` works from any folder. If a file exists in both places, the one next to `kelp.yaml` is now used.
+- **`kelp init`** no longer drops releases that share a chart but have different names, keeps the chart version each namespace runs, and reads pre-release versions such as `2.0.0-rc.1` correctly.
+
+### Added
+- **`kelp upgrade -r, --release <NAME>`** upgrades a single release.
+- **`kelp init`** fills in the chart repository when exactly one configured Helm repository has that chart and version, and otherwise lists the charts to complete.
+
+### Changed
+- **`kelp validate`** reports a chart without a repository, such as `chart: web`, as an error, because Helm cannot upgrade it.
 
 ## [0.5.1] - 2026-12-26
 

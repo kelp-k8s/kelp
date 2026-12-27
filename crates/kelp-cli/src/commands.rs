@@ -182,10 +182,13 @@ pub fn load_config(path: &Path, lang: Lang) -> Result<KelpConfig> {
             path.display()
         ),
     })?;
-    let cfg: KelpConfig = serde_yaml::from_str(&content).with_context(|| match lang {
+    let mut cfg: KelpConfig = serde_yaml::from_str(&content).with_context(|| match lang {
         Lang::En => format!("'{}' is not a valid KelpConfig YAML file", path.display()),
         Lang::Tr => format!("'{}' geçerli bir KelpConfig YAML değil", path.display()),
     })?;
+    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        cfg.resolve_paths(dir);
+    }
     Ok(cfg)
 }
 
@@ -637,7 +640,24 @@ pub async fn cmd_init(session: &SessionContext, include_system: bool, force: boo
         kelp_core::discovery::discover_cluster(session.context.clone(), include_system).await?;
     spinner.finish().await;
 
-    let yaml = serde_yaml::to_string(&cfg)?;
+    let missing_repo: Vec<&str> = cfg
+        .releases
+        .iter()
+        .filter(|r| !r.chart.contains('/'))
+        .map(|r| r.chart.as_str())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut yaml = serde_yaml::to_string(&cfg)?;
+    if !missing_repo.is_empty() {
+        let todo = session.lang.pick(
+            "# TODO: Helm does not record where a chart came from. Add the repository to these\n\
+             # charts, as 'repo/chart', an oci:// URL or a local path:",
+            "# TODO: Helm, chart'ın nereden geldiğini kaydetmez. Şu chart'lara depoyu 'repo/chart',\n\
+             # oci:// adresi veya yerel yol olarak ekleyin:",
+        );
+        yaml = format!("{todo} {}\n{yaml}", missing_repo.join(", "));
+    }
     fs::write(&session.config, yaml)?;
     match session.lang {
         Lang::En => println!(
@@ -652,6 +672,19 @@ pub async fn cmd_init(session: &SessionContext, include_system: bool, force: boo
             cfg.releases.len(),
             session.config.display()
         ),
+    }
+    if !missing_repo.is_empty() {
+        let charts = missing_repo.join(", ");
+        match session.lang {
+            Lang::En => println!(
+                "! Edit '{}' before you upgrade: no repository was found for {charts}.",
+                session.config.display()
+            ),
+            Lang::Tr => println!(
+                "! Güncellemeden önce '{}' dosyasını düzenleyin: şu chart'ların deposu bulunamadı: {charts}.",
+                session.config.display()
+            ),
+        }
     }
     Ok(())
 }
@@ -678,14 +711,38 @@ fn ensure_no_failures(
     }
 }
 
-pub async fn cmd_upgrade(session: &SessionContext, target: Option<String>) -> Result<()> {
+pub async fn cmd_upgrade(
+    session: &SessionContext,
+    target: Option<String>,
+    release_filter: Option<String>,
+) -> Result<()> {
     let cfg = load_config(&session.config, session.lang)?;
+    if let Some(ref filter) = release_filter
+        && !cfg.releases.iter().any(|r| r.name == *filter)
+    {
+        match session.lang {
+            Lang::En => anyhow::bail!(
+                "Release '{filter}' is not defined in '{}'.",
+                session.config.display()
+            ),
+            Lang::Tr => anyhow::bail!(
+                "'{filter}' release'i '{}' içinde tanımlı değil.",
+                session.config.display()
+            ),
+        }
+    }
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut failed = 0;
     let mut total = 0;
 
     for release in &cfg.releases {
+        if let Some(ref filter) = release_filter
+            && filter != &release.name
+        {
+            continue;
+        }
+
         let resolved = resolve_zones(
             &cfg,
             Some(&release.target),
