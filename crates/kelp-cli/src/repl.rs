@@ -1,7 +1,7 @@
 use crate::commands::{
     BuildArgs, Lang, OutputFormat, SessionContext, cmd_build, cmd_diff, cmd_habitats, cmd_history,
     cmd_init, cmd_releases, cmd_rollback, cmd_status, cmd_uninstall, cmd_upgrade, cmd_validate,
-    load_config,
+    describe_context, load_config,
 };
 use anyhow::Result;
 use crossterm::{
@@ -223,14 +223,26 @@ fn split_args(input: &str) -> Vec<String> {
     args
 }
 
-fn known_zones_and_releases(session: &SessionContext) -> (Vec<String>, Vec<String>) {
-    match load_config(&session.config, session.lang) {
-        Ok(cfg) => (
-            cfg.habitat.keys().cloned().collect(),
-            cfg.releases.into_iter().map(|r| r.name).collect(),
-        ),
-        Err(_) => (Vec::new(), Vec::new()),
+/// What the prompt needs from the config file.
+#[derive(Default)]
+struct PromptInfo {
+    zones: Vec<String>,
+    releases: Vec<String>,
+    /// The context set in the session or in kelp.yaml, if any.
+    context: Option<String>,
+}
+
+fn prompt_info(session: &SessionContext) -> PromptInfo {
+    let mut info = PromptInfo::default();
+    if let Ok(cfg) = load_config(&session.config, session.lang) {
+        info.zones = cfg.habitat.into_keys().collect();
+        info.releases = cfg.releases.into_iter().map(|r| r.name).collect();
+        info.context = cfg.defaults.context;
     }
+    if session.context.is_some() {
+        info.context = session.context.clone();
+    }
+    info
 }
 
 const KELP_CYAN: Color = Color::AnsiValue(80);
@@ -246,7 +258,9 @@ fn print_banner(session: &SessionContext) {
     let color = io::stdout().is_terminal();
 
     let cfg_path = session.config.display().to_string();
-    let cfg_meta = match load_config(&session.config, session.lang) {
+    let cfg = load_config(&session.config, session.lang);
+    let ctx_label = describe_context(session, cfg.as_ref().ok());
+    let cfg_meta = match cfg {
         Ok(cfg) => match session.lang {
             Lang::En => format!(
                 "({} habitat(s) · {} release(s) · {} patch(es))",
@@ -270,7 +284,6 @@ fn print_banner(session: &SessionContext) {
             .to_string(),
     };
 
-    let ctx_label = session.context.as_deref().unwrap_or("default (kubeconfig)");
     let dry_label = if session.dry_run { "on" } else { "off" };
 
     let inner_width = 68usize;
@@ -316,7 +329,7 @@ fn print_banner(session: &SessionContext) {
             pad_right(used2)
         );
 
-        let ctx_trunc = truncate_chars(ctx_label, 24);
+        let ctx_trunc = truncate_chars(&ctx_label, 30);
         let ctx_tail_trunc = truncate_chars(
             &ctx_tail,
             inner_width.saturating_sub(14 + ctx_trunc.chars().count()),
@@ -386,9 +399,9 @@ fn print_help(lang: Lang) {
     println!();
 }
 
-fn prompt_prefix_plain(session: &SessionContext) -> String {
+fn prompt_prefix_plain(session: &SessionContext, context: Option<&str>) -> String {
     let mut parts = String::from("kelp");
-    if let Some(ref ctx) = session.context {
+    if let Some(ctx) = context {
         parts.push_str(&format!(" ({ctx})"));
     }
     if session.dry_run {
@@ -398,9 +411,13 @@ fn prompt_prefix_plain(session: &SessionContext) -> String {
     parts
 }
 
-fn write_prompt_prefix(out: &mut io::Stdout, session: &SessionContext) -> Result<()> {
+fn write_prompt_prefix(
+    out: &mut io::Stdout,
+    session: &SessionContext,
+    context: Option<&str>,
+) -> Result<()> {
     queue!(out, crossterm::style::Print("kelp".with(KELP_GREEN).bold()))?;
-    if let Some(ref ctx) = session.context {
+    if let Some(ctx) = context {
         queue!(
             out,
             crossterm::style::Print(format!(" ({ctx})").with(KELP_CYAN))
@@ -493,22 +510,37 @@ fn apply_tab_completion(
     }
 }
 
+/// Whether the command menu is open, so that the arrow keys move in it instead of in the history.
+fn is_menu_open(buf: &str, browsing_history: bool) -> bool {
+    !browsing_history && buf.starts_with('/') && !buf.contains(' ')
+}
+
+/// The part of the line that fits in `width` with the cursor in view, and the cursor's column
+/// in that part.
+fn visible_part(buf: &str, cursor_idx: usize, width: usize) -> (String, usize) {
+    // One column is kept free for the cursor at the end of the line
+    let start = (cursor_idx + 1).saturating_sub(width);
+    (
+        buf.chars().skip(start).take(width).collect(),
+        cursor_idx - start.min(cursor_idx),
+    )
+}
+
 fn render_interactive_prompt(
     out: &mut io::Stdout,
     session: &SessionContext,
     buf: &str,
     cursor_idx: usize,
     selected: usize,
-    zones: &[String],
-    releases: &[String],
+    slash_menu_active: bool,
+    info: &PromptInfo,
 ) -> Result<()> {
     let (cols, _) = terminal::size().unwrap_or((80, 24));
     let max_cols = usize::from(cols).saturating_sub(1).max(20);
 
-    let prefix_plain = prompt_prefix_plain(session);
+    let prefix_plain = prompt_prefix_plain(session, info.context.as_deref());
     let prefix_len = prefix_plain.chars().count();
 
-    let slash_menu_active = buf.starts_with('/') && !buf.contains(' ');
     let matches = if slash_menu_active {
         filter_commands(buf)
     } else {
@@ -532,9 +564,9 @@ fn render_interactive_prompt(
         cursor::MoveToColumn(0),
         terminal::Clear(ClearType::CurrentLine)
     )?;
-    write_prompt_prefix(out, session)?;
+    write_prompt_prefix(out, session, info.context.as_deref())?;
     let avail_for_input = max_cols.saturating_sub(prefix_len);
-    let shown_buf = truncate_chars(buf, avail_for_input);
+    let (shown_buf, cursor_col) = visible_part(buf, cursor_idx, avail_for_input);
     queue!(out, crossterm::style::Print(&shown_buf))?;
 
     let remaining_for_ghost = avail_for_input.saturating_sub(shown_buf.chars().count());
@@ -681,7 +713,7 @@ fn render_interactive_prompt(
         rows_drawn += 1;
     } else {
         let first = buf.split_whitespace().next().unwrap_or("");
-        let arg_hints = arg_completions(buf, zones, releases);
+        let arg_hints = arg_completions(buf, &info.zones, &info.releases);
         let hint_line = if !arg_hints.is_empty() {
             let label = session.lang.pick("Tab suggestions", "Tab önerileri");
             format!("  {label}: {}", arg_hints.join(", "))
@@ -708,7 +740,7 @@ fn render_interactive_prompt(
     if rows_drawn > 0 {
         queue!(out, cursor::MoveUp(rows_drawn))?;
     }
-    let target_col = (prefix_len + cursor_idx).min(max_cols) as u16;
+    let target_col = (prefix_len + cursor_col).min(max_cols) as u16;
     queue!(out, cursor::MoveToColumn(target_col))?;
     out.flush()?;
     Ok(())
@@ -728,7 +760,7 @@ fn read_prompt_tty(session: &SessionContext, history: &[String]) -> Result<Promp
     println!("{}", divider.with(KELP_DIVIDER));
 
     let _raw = RawModeGuard::enter()?;
-    let (zones, releases) = known_zones_and_releases(session);
+    let info = prompt_info(session);
 
     let mut buf = String::new();
     let mut cursor_idx: usize = 0;
@@ -736,16 +768,14 @@ fn read_prompt_tty(session: &SessionContext, history: &[String]) -> Result<Promp
     let mut hist_pos: Option<usize> = None;
     let mut saved_draft = String::new();
 
-    render_interactive_prompt(
-        &mut out, session, &buf, cursor_idx, selected, &zones, &releases,
-    )?;
+    render_interactive_prompt(&mut out, session, &buf, cursor_idx, selected, false, &info)?;
 
     loop {
         if let Event::Key(KeyEvent {
             code, modifiers, ..
         }) = event::read()?
         {
-            let slash_menu_active = buf.starts_with('/') && !buf.contains(' ');
+            let slash_menu_active = is_menu_open(&buf, hist_pos.is_some());
             match (code, modifiers) {
                 (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
                     if buf.is_empty() {
@@ -818,7 +848,7 @@ fn read_prompt_tty(session: &SessionContext, history: &[String]) -> Result<Promp
                         cursor::MoveToColumn(0),
                         terminal::Clear(ClearType::FromCursorDown)
                     )?;
-                    write_prompt_prefix(&mut out, session)?;
+                    write_prompt_prefix(&mut out, session, info.context.as_deref())?;
                     queue!(
                         out,
                         crossterm::style::Print(&final_line),
@@ -828,7 +858,13 @@ fn read_prompt_tty(session: &SessionContext, history: &[String]) -> Result<Promp
                     return Ok(PromptOutcome::Line(final_line));
                 }
                 (KeyCode::Tab, _) => {
-                    apply_tab_completion(&mut buf, &mut cursor_idx, selected, &zones, &releases);
+                    apply_tab_completion(
+                        &mut buf,
+                        &mut cursor_idx,
+                        selected,
+                        &info.zones,
+                        &info.releases,
+                    );
                     selected = 0;
                 }
                 (KeyCode::Esc, _) => {
@@ -922,8 +958,13 @@ fn read_prompt_tty(session: &SessionContext, history: &[String]) -> Result<Promp
                 _ => {}
             }
 
+            // Any edit turns a recalled line into a new one
+            if hist_pos.is_some_and(|idx| history[idx] != buf) {
+                hist_pos = None;
+            }
+            let menu_open = is_menu_open(&buf, hist_pos.is_some());
             render_interactive_prompt(
-                &mut out, session, &buf, cursor_idx, selected, &zones, &releases,
+                &mut out, session, &buf, cursor_idx, selected, menu_open, &info,
             )?;
         }
     }
@@ -1117,7 +1158,8 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
         "/releases" => cmd_releases(session)?,
         "/context" => match rest.first().map(String::as_str) {
             None => {
-                let ctx = session.context.as_deref().unwrap_or("default (kubeconfig)");
+                let cfg = load_config(&session.config, session.lang).ok();
+                let ctx = describe_context(session, cfg.as_ref());
                 match session.lang {
                     Lang::En => println!("Active context: {ctx}"),
                     Lang::Tr => println!("Aktif context: {ctx}"),
@@ -1125,13 +1167,12 @@ async fn execute_repl_line(session: &mut SessionContext, raw_line: &str) -> Resu
             }
             Some("clear" | "default" | "reset") => {
                 session.context = None;
-                println!(
-                    "{}",
-                    session.lang.pick(
-                        "Context cleared (using kubeconfig default).",
-                        "Context sıfırlandı (kubeconfig varsayılanı kullanılacak)."
-                    )
-                );
+                let cfg = load_config(&session.config, session.lang).ok();
+                let ctx = describe_context(session, cfg.as_ref());
+                match session.lang {
+                    Lang::En => println!("Context cleared. Commands now use '{ctx}'."),
+                    Lang::Tr => println!("Context sıfırlandı. Komutlar artık '{ctx}' kullanır."),
+                }
             }
             Some(ctx) => {
                 session.context = Some(ctx.to_string());
@@ -1367,5 +1408,21 @@ mod tests {
 
         let all = filter_commands("/");
         assert_eq!(all.len(), SLASH_COMMANDS.len());
+    }
+
+    #[test]
+    fn long_lines_scroll_with_the_cursor() {
+        assert_eq!(visible_part("abcdef", 6, 10), ("abcdef".to_string(), 6));
+        assert_eq!(visible_part("abcdef", 6, 4), ("def".to_string(), 3));
+        assert_eq!(visible_part("abcdef", 0, 4), ("abcd".to_string(), 0));
+        assert_eq!(visible_part("abcdef", 4, 4), ("bcde".to_string(), 3));
+        assert_eq!(visible_part("abc", 3, 0), (String::new(), 0));
+    }
+
+    #[test]
+    fn a_recalled_command_does_not_open_the_menu() {
+        assert!(is_menu_open("/releases", false));
+        assert!(!is_menu_open("/releases", true));
+        assert!(!is_menu_open("/status prod", false));
     }
 }

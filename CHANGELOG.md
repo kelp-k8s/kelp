@@ -16,12 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`kelp diff`** no longer reports changes when nothing changed. It ignores trailing blank lines and chart hooks, and uses the values of the live release when `kelp.yaml` sets none, as `helm upgrade` does.
 - **Relative paths** in `kelp.yaml` (`values` and local charts) are now looked up next to `kelp.yaml` first, then in the current directory, so `kelp -f deploy/kelp.yaml` works from any folder. If a file exists in both places, the one next to `kelp.yaml` is now used.
 - **`kelp init`** no longer drops releases that share a chart but have different names, keeps the chart version each namespace runs, and reads pre-release versions such as `2.0.0-rc.1` correctly.
+- **`kelp status`** and **`kelp init`** now see every release in the cluster. Helm returned only the first 256.
+- **Interactive shell**: the header, prompt and `/context` now show the context set in `kelp.yaml`, and `/context clear` names the context commands will use. Before, the shell said "default (kubeconfig)" while commands ran on the context from `kelp.yaml`.
+- **Interactive shell**: `↑` moves past commands without arguments, the prompt no longer disappears after a command fails, and lines longer than the terminal scroll with the cursor.
+- **`kelp diff`**, **`history`**, **`rollback`** and **`uninstall`** now report an unknown `--release` name as an error instead of doing nothing. A release that targets a zone missing from `habitat` is also an error, before anything runs.
+- **`kelp validate`** now reports unknown fields, such as a misspelled `overides`, and an invalid `defaults.timeout`.
+- **`kelp build`** no longer crashes on an empty `labels:` field, keeps quotes around strings such as `"yes"` and `"0755"`, and reads the unquoted forms as `kubectl` does. It no longer adds a namespace to built-in cluster-scoped kinds such as `ClusterRole`.
+- **`kelp build --name-prefix`** and **`--name-suffix`** also update references to the renamed resources, such as the ConfigMap a Pod uses. The names of `Namespace`, `CustomResourceDefinition` and `APIService` resources stay the same.
+- **`kelp upgrade`** passes `--rollback-on-failure` instead of the deprecated `--atomic` when Helm 4 is installed.
 
 ### Added
 - **`kelp upgrade -r, --release <NAME>`** upgrades a single release.
 - **`kelp init`** fills in the chart repository when exactly one configured Helm repository has that chart and version, and otherwise lists the charts to complete.
 
 ### Changed
+- **`kelp uninstall`** requires `--yes` (or `--dry-run`) when there is no terminal to confirm in, such as in CI. Before, it uninstalled without asking. Pipelines that run it without `--yes` will now fail.
+- Confirmation prompts name the kubeconfig context that will change.
 - **`kelp validate`** reports a chart without a repository, such as `chart: web`, as an error, because Helm cannot upgrade it.
 
 ## [0.5.1] - 2026-12-26

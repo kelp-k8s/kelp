@@ -4,16 +4,15 @@ use crossterm::style::{Color, Stylize};
 use kelp_core::config::{Defaults, KelpConfig, ReleaseEntry, ReleaseOverride};
 use kelp_core::habitat::{resolve_zone_namespace_pairs, resolve_zones};
 use kelp_core::history::ReleaseHistoryEntry;
-use kelp_core::overlay::{Transformers, apply_transformers, deep_merge};
+use kelp_core::overlay::{Transformers, apply_transformers, deep_merge, renamable_object};
 use kelp_core::status::ReleaseStatus;
-use serde::Deserialize;
+use kelp_core::yaml;
 use serde_yaml::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -72,51 +71,74 @@ fn use_color() -> bool {
 }
 
 struct Spinner {
-    stop: Arc<AtomicBool>,
-    handle: Option<tokio::task::JoinHandle<()>>,
+    /// Whether the spinner still owns its line. `None` when there is no terminal.
+    active: Option<Arc<Mutex<bool>>>,
 }
 
 impl Spinner {
     fn start(message: String) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
         if !io::stderr().is_terminal() {
-            return Self { stop, handle: None };
+            return Self { active: None };
         }
-        let stop_flag = stop.clone();
-        let handle = tokio::spawn(async move {
+        let active = Arc::new(Mutex::new(true));
+        let shared = active.clone();
+        tokio::spawn(async move {
             const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-            let mut idx = 0usize;
-            while !stop_flag.load(Ordering::Relaxed) {
-                let frame = FRAMES[idx % FRAMES.len()];
-                eprint!(
-                    "\r\x1b[2K{} {}",
-                    frame.with(Color::AnsiValue(80)).bold(),
-                    message.as_str().with(Color::AnsiValue(245))
-                );
-                let _ = io::stderr().flush();
-                idx += 1;
+            for frame in FRAMES.iter().cycle() {
+                {
+                    let active = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                    if !*active {
+                        return;
+                    }
+                    eprint!(
+                        "\r\x1b[2K{} {}",
+                        frame.with(Color::AnsiValue(80)).bold(),
+                        message.as_str().with(Color::AnsiValue(245))
+                    );
+                    let _ = io::stderr().flush();
+                }
                 tokio::time::sleep(Duration::from_millis(80)).await;
             }
-            eprint!("\r\x1b[2K");
-            let _ = io::stderr().flush();
         });
         Self {
-            stop,
-            handle: Some(handle),
+            active: Some(active),
         }
     }
 
-    async fn finish(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(h) = self.handle.take() {
-            let _ = h.await;
+    fn finish(self) {}
+}
+
+/// Clears the line right away, also when a command fails, so that nothing printed afterwards
+/// (such as the shell prompt) is wiped by a late frame.
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        if let Some(active) = &self.active {
+            let mut active = active.lock().unwrap_or_else(PoisonError::into_inner);
+            *active = false;
+            eprint!("\r\x1b[2K");
+            let _ = io::stderr().flush();
         }
     }
 }
 
-impl Drop for Spinner {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+/// The context Helm uses when neither `--context` nor `kelp.yaml` names one.
+fn kubeconfig_context() -> Option<String> {
+    std::env::var("HELM_KUBECONTEXT")
+        .ok()
+        .or_else(kelp_core::habitat::current_context)
+        .filter(|ctx| !ctx.is_empty())
+}
+
+/// The context commands run against, for display.
+pub fn describe_context(session: &SessionContext, cfg: Option<&KelpConfig>) -> String {
+    if let Some(ctx) = &session.context {
+        ctx.clone()
+    } else if let Some(ctx) = cfg.and_then(|c| c.defaults.context.as_deref()) {
+        format!("{ctx} (kelp.yaml)")
+    } else if let Some(ctx) = kubeconfig_context() {
+        format!("{ctx} (kubeconfig)")
+    } else {
+        "default (kubeconfig)".to_string()
     }
 }
 
@@ -127,6 +149,7 @@ fn confirm_mutation(
     release_name: &str,
     zone_name: &str,
     namespaces: &[String],
+    context: Option<&str>,
 ) -> Result<bool> {
     if session.dry_run || session.yes || !io::stdin().is_terminal() {
         return Ok(true);
@@ -142,14 +165,18 @@ fn confirm_mutation(
         )
     };
 
+    let cluster = context
+        .map(str::to_string)
+        .or_else(kubeconfig_context)
+        .unwrap_or_else(|| "default (kubeconfig)".to_string());
     let color = use_color();
     let prompt = match session.lang {
         Lang::En => format!(
-            "About to {action_en} '{release_name}' in zone '{zone_name}' across {} namespace(s) [{preview}]. Proceed? [y/N]: ",
+            "About to {action_en} '{release_name}' in zone '{zone_name}' across {} namespace(s) [{preview}] on context '{cluster}'. Proceed? [y/N]: ",
             namespaces.len()
         ),
         Lang::Tr => format!(
-            "'{zone_name}' bölgesinde {} namespace üzerinde '{release_name}' için {action_tr} uygulanacak [{preview}]. Devam edilsin mi? [y/N]: ",
+            "'{cluster}' context'inde, '{zone_name}' bölgesindeki {} namespace üzerinde '{release_name}' için {action_tr} uygulanacak [{preview}]. Devam edilsin mi? [y/N]: ",
             namespaces.len()
         ),
     };
@@ -186,6 +213,14 @@ pub fn load_config(path: &Path, lang: Lang) -> Result<KelpConfig> {
         Lang::En => format!("'{}' is not a valid KelpConfig YAML file", path.display()),
         Lang::Tr => format!("'{}' geçerli bir KelpConfig YAML değil", path.display()),
     })?;
+    // `set` values end up in manifests, so read them like the manifests
+    if let Ok(doc) = serde_yaml::from_str::<Value>(&yaml::normalize(&content)) {
+        for (idx, patch) in cfg.patches.iter_mut().enumerate() {
+            if let Ok(set) = serde_yaml::from_value(doc["patches"][idx]["set"].clone()) {
+                patch.set = set;
+            }
+        }
+    }
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         cfg.resolve_paths(dir);
     }
@@ -445,13 +480,29 @@ fn print_colored_diff(diff_text: &str) {
     }
 }
 
+/// Fields that Kelp does not read, such as a misspelled `overides`.
+fn unknown_fields(path: &Path) -> Result<Vec<String>> {
+    let content = fs::read_to_string(path)?;
+    let mut unknown = Vec::new();
+    let _: KelpConfig =
+        serde_ignored::deserialize(serde_yaml::Deserializer::from_str(&content), |field| {
+            unknown.push(field.to_string());
+        })?;
+    Ok(unknown)
+}
+
 pub fn cmd_validate(session: &SessionContext) -> Result<()> {
     let cfg = load_config(&session.config, session.lang)?;
     let base_dir = session
         .config
         .parent()
         .filter(|p| !p.as_os_str().is_empty());
-    let report = kelp_core::validate::validate_config(&cfg, base_dir);
+    let mut report = kelp_core::validate::validate_config(&cfg, base_dir);
+    report.errors.extend(
+        unknown_fields(&session.config)?
+            .iter()
+            .map(|field| format!("Unknown field '{field}'")),
+    );
     let color = use_color();
 
     for warning in &report.warnings {
@@ -638,7 +689,7 @@ pub async fn cmd_init(session: &SessionContext, include_system: bool, force: boo
     );
     let cfg =
         kelp_core::discovery::discover_cluster(session.context.clone(), include_system).await?;
-    spinner.finish().await;
+    spinner.finish();
 
     let missing_repo: Vec<&str> = cfg
         .releases
@@ -711,38 +762,64 @@ fn ensure_no_failures(
     }
 }
 
+/// The releases a command works on. Names that match nothing are errors: skipping them would
+/// look like success.
+fn select_releases<'a>(
+    session: &SessionContext,
+    cfg: &'a KelpConfig,
+    filter: Option<&str>,
+) -> Result<Vec<&'a ReleaseEntry>> {
+    let selected: Vec<&ReleaseEntry> = cfg
+        .releases
+        .iter()
+        .filter(|r| filter.is_none_or(|name| name == r.name))
+        .collect();
+    if let Some(name) = filter
+        && selected.is_empty()
+    {
+        match session.lang {
+            Lang::En => anyhow::bail!(
+                "Release '{name}' is not defined in '{}'.",
+                session.config.display()
+            ),
+            Lang::Tr => anyhow::bail!(
+                "'{name}' release'i '{}' içinde tanımlı değil.",
+                session.config.display()
+            ),
+        }
+    }
+    for release in &selected {
+        for zone in &release.target {
+            if !cfg.habitat.contains_key(zone) {
+                match session.lang {
+                    Lang::En => anyhow::bail!(
+                        "Release '{}' targets zone '{zone}', which does not exist in habitat.",
+                        release.name
+                    ),
+                    Lang::Tr => anyhow::bail!(
+                        "'{}' release'inin hedefi olan '{zone}' bölgesi habitat içinde yok.",
+                        release.name
+                    ),
+                }
+            }
+        }
+    }
+    Ok(selected)
+}
+
 pub async fn cmd_upgrade(
     session: &SessionContext,
     target: Option<String>,
     release_filter: Option<String>,
 ) -> Result<()> {
     let cfg = load_config(&session.config, session.lang)?;
-    if let Some(ref filter) = release_filter
-        && !cfg.releases.iter().any(|r| r.name == *filter)
-    {
-        match session.lang {
-            Lang::En => anyhow::bail!(
-                "Release '{filter}' is not defined in '{}'.",
-                session.config.display()
-            ),
-            Lang::Tr => anyhow::bail!(
-                "'{filter}' release'i '{}' içinde tanımlı değil.",
-                session.config.display()
-            ),
-        }
-    }
+    let releases = select_releases(session, &cfg, release_filter.as_deref())?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut failed = 0;
     let mut total = 0;
 
-    for release in &cfg.releases {
-        if let Some(ref filter) = release_filter
-            && filter != &release.name
-        {
-            continue;
-        }
-
+    for release in releases {
         let resolved = resolve_zones(
             &cfg,
             Some(&release.target),
@@ -763,6 +840,7 @@ pub async fn cmd_upgrade(
                 &release.name,
                 &zone_name,
                 &namespaces,
+                defaults.context.as_deref(),
             )? {
                 continue;
             }
@@ -791,7 +869,7 @@ pub async fn cmd_upgrade(
                 session.dry_run,
             )
             .await?;
-            spinner.finish().await;
+            spinner.finish();
             failed += report.failed;
             total += report.total;
 
@@ -859,7 +937,7 @@ pub async fn cmd_status(
     let statuses =
         kelp_core::status::get_status(&cfg, target.as_deref(), session.context.as_deref()).await?;
     if let Some(sp) = spinner {
-        sp.finish().await;
+        sp.finish();
     }
 
     match output {
@@ -884,6 +962,7 @@ pub async fn cmd_history(
     output: OutputFormat,
 ) -> Result<()> {
     let cfg = load_config(&session.config, session.lang)?;
+    let releases = select_releases(session, &cfg, release_filter.as_deref())?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let spinner = if output == OutputFormat::Table {
         Some(Spinner::start(
@@ -900,12 +979,7 @@ pub async fn cmd_history(
     };
 
     let mut all_entries = Vec::new();
-    for release in &cfg.releases {
-        if let Some(ref filter) = release_filter
-            && filter != &release.name
-        {
-            continue;
-        }
+    for release in releases {
         let resolved = resolve_zones(
             &cfg,
             Some(&release.target),
@@ -931,7 +1005,7 @@ pub async fn cmd_history(
     }
 
     if let Some(sp) = spinner {
-        sp.finish().await;
+        sp.finish();
     }
 
     match output {
@@ -950,19 +1024,14 @@ pub async fn cmd_diff(
     context_lines: usize,
 ) -> Result<bool> {
     let cfg = load_config(&session.config, session.lang)?;
+    let releases = select_releases(session, &cfg, release_filter.as_deref())?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut any_diff = false;
     let mut failed = 0;
     let mut total = 0;
 
-    for release in &cfg.releases {
-        if let Some(ref filter) = release_filter
-            && filter != &release.name
-        {
-            continue;
-        }
-
+    for release in releases {
         let resolved = resolve_zones(
             &cfg,
             Some(&release.target),
@@ -1001,7 +1070,7 @@ pub async fn cmd_diff(
                 context_lines,
             )
             .await?;
-            spinner.finish().await;
+            spinner.finish();
             total += results.len();
 
             for item in results {
@@ -1072,18 +1141,13 @@ pub async fn cmd_rollback(
     revision: Option<u32>,
 ) -> Result<()> {
     let cfg = load_config(&session.config, session.lang)?;
+    let releases = select_releases(session, &cfg, release_filter.as_deref())?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut failed = 0;
     let mut total = 0;
 
-    for release in &cfg.releases {
-        if let Some(ref filter) = release_filter
-            && filter != &release.name
-        {
-            continue;
-        }
-
+    for release in releases {
         let resolved = resolve_zones(
             &cfg,
             Some(&release.target),
@@ -1104,6 +1168,7 @@ pub async fn cmd_rollback(
                 &release.name,
                 &zone_name,
                 &namespaces,
+                defaults.context.as_deref(),
             )? {
                 continue;
             }
@@ -1131,7 +1196,7 @@ pub async fn cmd_rollback(
                 session.dry_run,
             )
             .await?;
-            spinner.finish().await;
+            spinner.finish();
             failed += report.failed;
             total += report.total;
 
@@ -1180,19 +1245,24 @@ pub async fn cmd_uninstall(
     target: Option<String>,
     release_filter: Option<String>,
 ) -> Result<()> {
+    if !session.dry_run && !session.yes && !io::stdin().is_terminal() {
+        anyhow::bail!(
+            "{}",
+            session.lang.pick(
+                "Uninstall needs confirmation, and there is no terminal to ask in. Pass '--yes' to uninstall without asking.",
+                "Kaldırma işlemi onay istiyor, ama sorulacak bir terminal yok. Sormadan kaldırmak için '--yes' ekleyin.",
+            )
+        );
+    }
+
     let cfg = load_config(&session.config, session.lang)?;
+    let releases = select_releases(session, &cfg, release_filter.as_deref())?;
     let defaults = effective_defaults(&cfg, session.context.as_deref());
     let color = use_color();
     let mut failed = 0;
     let mut total = 0;
 
-    for release in &cfg.releases {
-        if let Some(ref filter) = release_filter
-            && filter != &release.name
-        {
-            continue;
-        }
-
+    for release in releases {
         let resolved = resolve_zones(
             &cfg,
             Some(&release.target),
@@ -1213,6 +1283,7 @@ pub async fn cmd_uninstall(
                 &release.name,
                 &zone_name,
                 &namespaces,
+                defaults.context.as_deref(),
             )? {
                 continue;
             }
@@ -1235,7 +1306,7 @@ pub async fn cmd_uninstall(
             let report =
                 kelp_core::runner::uninstall_bulk(release, &namespaces, &defaults, session.dry_run)
                     .await?;
-            spinner.finish().await;
+            spinner.finish();
             failed += report.failed;
             total += report.total;
 
@@ -1279,17 +1350,6 @@ pub async fn cmd_uninstall(
     ensure_no_failures(session.lang, "Uninstall", "Kaldırma", failed, total)
 }
 
-fn parse_yaml_documents(content: &str) -> Result<Vec<Value>> {
-    let mut docs = Vec::new();
-    for document in serde_yaml::Deserializer::from_str(content) {
-        let value = Value::deserialize(document)?;
-        if !value.is_null() {
-            docs.push(value);
-        }
-    }
-    Ok(docs)
-}
-
 fn load_manifest_documents(path: &Path) -> Result<Vec<Value>> {
     if path.is_dir() {
         let mut files: Vec<PathBuf> = fs::read_dir(path)
@@ -1310,7 +1370,7 @@ fn load_manifest_documents(path: &Path) -> Result<Vec<Value>> {
             let content = fs::read_to_string(&file)
                 .with_context(|| format!("Failed to read file '{}'", file.display()))?;
             docs.extend(
-                parse_yaml_documents(&content)
+                yaml::parse_documents(&content)
                     .with_context(|| format!("Failed to parse YAML in '{}'", file.display()))?,
             );
         }
@@ -1318,7 +1378,7 @@ fn load_manifest_documents(path: &Path) -> Result<Vec<Value>> {
     } else {
         let content = fs::read_to_string(path)
             .with_context(|| format!("Failed to read file '{}'", path.display()))?;
-        parse_yaml_documents(&content)
+        yaml::parse_documents(&content)
             .with_context(|| format!("Failed to parse YAML in '{}'", path.display()))
     }
 }
@@ -1364,66 +1424,46 @@ fn build_patch_from_set(set_map: &BTreeMap<String, Value>) -> Value {
     root
 }
 
-struct OverlayOptions<'a> {
-    extra_patch: Option<&'a Value>,
-    name_prefix: Option<&'a str>,
-    name_suffix: Option<&'a str>,
+/// A patched manifest, and the labels that the matching patches add to it.
+struct PatchedDoc {
+    namespace: String,
+    doc: Value,
+    labels: BTreeMap<String, String>,
 }
 
-fn apply_overlays_for_namespace(
-    docs: &[Value],
+fn apply_patches(
+    base_doc: &Value,
     zone_name: &str,
     namespace: &str,
     cfg: &KelpConfig,
-    opts: &OverlayOptions<'_>,
-    rendered: &mut Vec<String>,
-) -> Result<()> {
-    for base_doc in docs {
-        let mut doc = base_doc.clone();
-
-        if let Some(patch_val) = opts.extra_patch {
-            deep_merge(&mut doc, patch_val.clone());
-        }
-
-        let mut merged_labels: BTreeMap<String, String> = BTreeMap::new();
-        for patch_entry in &cfg.patches {
-            if !patch_entry.target.iter().any(|t| t == zone_name) {
-                continue;
-            }
-            if let Some(matcher) = &patch_entry.matcher
-                && !matches_doc(&doc, matcher)
-            {
-                continue;
-            }
-            if let Some(set_map) = &patch_entry.set {
-                let patch_val = build_patch_from_set(set_map);
-                deep_merge(&mut doc, patch_val);
-            }
-            if let Some(labels) = &patch_entry.common_labels {
-                for (k, v) in labels {
-                    merged_labels.insert(k.clone(), v.clone());
-                }
-            }
-        }
-
-        let tx = Transformers {
-            name_prefix: opts.name_prefix.map(str::to_string),
-            name_suffix: opts.name_suffix.map(str::to_string),
-            common_labels: if merged_labels.is_empty() {
-                None
-            } else {
-                Some(merged_labels)
-            },
-            common_annotations: None,
-        };
-
-        apply_transformers(&mut doc, namespace, &tx)?;
-
-        let yaml = serde_yaml::to_string(&doc)?;
-        rendered.push(yaml.trim_end().to_string());
+    extra_patch: Option<&Value>,
+) -> PatchedDoc {
+    let mut doc = base_doc.clone();
+    if let Some(patch_val) = extra_patch {
+        deep_merge(&mut doc, patch_val.clone());
     }
 
-    Ok(())
+    let mut labels = BTreeMap::new();
+    for patch_entry in &cfg.patches {
+        if !patch_entry.target.iter().any(|t| t == zone_name) {
+            continue;
+        }
+        if let Some(matcher) = &patch_entry.matcher
+            && !matches_doc(&doc, matcher)
+        {
+            continue;
+        }
+        if let Some(set_map) = &patch_entry.set {
+            deep_merge(&mut doc, build_patch_from_set(set_map));
+        }
+        labels.extend(patch_entry.common_labels.clone().unwrap_or_default());
+    }
+
+    PatchedDoc {
+        namespace: namespace.to_string(),
+        doc,
+        labels,
+    }
 }
 
 async fn render_helm_template(
@@ -1480,7 +1520,7 @@ async fn render_helm_template(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_yaml_documents(&stdout).context("Failed to parse helm template YAML output")
+    yaml::parse_documents(&stdout).context("Failed to parse helm template YAML output")
 }
 
 pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> {
@@ -1490,21 +1530,16 @@ pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> 
         Some(ref patch_path) => {
             let content = fs::read_to_string(patch_path)
                 .with_context(|| format!("Failed to read patch file '{}'", patch_path.display()))?;
-            let val: Value = serde_yaml::from_str(&content).with_context(|| {
-                format!("Failed to parse patch YAML '{}'", patch_path.display())
-            })?;
+            let val: Value =
+                serde_yaml::from_str(&yaml::normalize(&content)).with_context(|| {
+                    format!("Failed to parse patch YAML '{}'", patch_path.display())
+                })?;
             Some(val)
         }
         None => None,
     };
 
-    let overlay_opts = OverlayOptions {
-        extra_patch: extra_patch.as_ref(),
-        name_prefix: args.name_prefix.as_deref(),
-        name_suffix: args.name_suffix.as_deref(),
-    };
-
-    let mut rendered_docs = Vec::new();
+    let mut patched: Vec<PatchedDoc> = Vec::new();
 
     if let Some(ref base_path) = args.base {
         let base_docs = load_manifest_documents(base_path)?;
@@ -1517,14 +1552,11 @@ pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> 
         .await?;
 
         for (zone_name, ns) in targets {
-            apply_overlays_for_namespace(
-                &base_docs,
-                &zone_name,
-                &ns,
-                &cfg,
-                &overlay_opts,
-                &mut rendered_docs,
-            )?;
+            patched.extend(
+                base_docs
+                    .iter()
+                    .map(|doc| apply_patches(doc, &zone_name, &ns, &cfg, extra_patch.as_ref())),
+            );
         }
     } else {
         if cfg.releases.is_empty() {
@@ -1545,7 +1577,7 @@ pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> 
             .as_deref()
             .or(cfg.defaults.context.as_deref());
 
-        for release in &cfg.releases {
+        for release in select_releases(session, &cfg, None)? {
             let targets = resolve_zone_namespace_pairs(
                 &cfg,
                 Some(&release.target),
@@ -1556,16 +1588,37 @@ pub async fn cmd_build(session: &SessionContext, args: BuildArgs) -> Result<()> 
             for (zone_name, ns) in targets {
                 let ovr = release.overrides.get(&zone_name);
                 let docs = render_helm_template(release, &ns, effective_ctx, ovr).await?;
-                apply_overlays_for_namespace(
-                    &docs,
-                    &zone_name,
-                    &ns,
-                    &cfg,
-                    &overlay_opts,
-                    &mut rendered_docs,
-                )?;
+                patched
+                    .extend(docs.iter().map(|doc| {
+                        apply_patches(doc, &zone_name, &ns, &cfg, extra_patch.as_ref())
+                    }));
             }
         }
+    }
+
+    // References are followed across releases, so collect every name before changing any
+    let mut renamed: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    for item in &patched {
+        renamed
+            .entry(item.namespace.clone())
+            .or_default()
+            .extend(renamable_object(&item.doc));
+    }
+    let mut rendered_docs = Vec::with_capacity(patched.len());
+    for mut item in patched {
+        let tx = Transformers {
+            name_prefix: args.name_prefix.clone(),
+            name_suffix: args.name_suffix.clone(),
+            common_labels: (!item.labels.is_empty()).then_some(item.labels),
+            common_annotations: None,
+        };
+        apply_transformers(
+            &mut item.doc,
+            &item.namespace,
+            &renamed[&item.namespace],
+            &tx,
+        )?;
+        rendered_docs.push(yaml::to_string(&item.doc)?.trim_end().to_string());
     }
 
     if rendered_docs.is_empty() {

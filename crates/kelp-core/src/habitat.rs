@@ -4,7 +4,7 @@ use k8s_openapi::api::core::v1::Namespace;
 use kube::{
     Client, Config,
     api::{Api, ListParams},
-    config::KubeConfigOptions,
+    config::{KubeConfigOptions, Kubeconfig},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +32,11 @@ pub async fn build_kube_client(context: Option<&str>) -> Result<Client> {
             .await
             .context("Failed to connect to Kubernetes cluster (check ~/.kube/config)"),
     }
+}
+
+/// The current context of the kubeconfig file.
+pub fn current_context() -> Option<String> {
+    Kubeconfig::read().ok()?.current_context
 }
 
 pub fn merge_zone_namespaces(zone: &HabitatZone, label_matches: &[String]) -> Vec<String> {
